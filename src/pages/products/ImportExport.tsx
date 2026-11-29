@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Download, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, ArrowRight } from 'lucide-react';
-import type { Category, Currency, Product } from '../../../shared/types';
+import type { Category, Currency, Product, Supplier } from '../../../shared/types';
+import { useSuppliers } from '../../lib/suppliers';
 import { CURRENCIES } from '../../../shared/types';
 import { api, errMsg } from '../../lib/api';
 import { useUi } from '../../lib/store';
@@ -24,6 +25,7 @@ const BASE_COLS = [
   'KDV %',
   'Aktif',
   'Görsel URL',
+  'Tedarikçi',
 ] as const;
 
 const fieldHeader = (f: { label: string; unit?: string }) => (f.unit ? `${f.label} (${f.unit})` : f.label);
@@ -41,7 +43,8 @@ async function getExcel() {
   return (mod as unknown as { default: typeof import('exceljs') }).default || mod;
 }
 
-export async function exportProducts(products: Product[], categories: Category[], template = false) {
+export async function exportProducts(products: Product[], categories: Category[], template = false, suppliers: Supplier[] = []) {
+  const supName = new Map(suppliers.map((x) => [x.id, x.name]));
   const ExcelJS = await getExcel();
   const wb = new ExcelJS.Workbook();
   wb.creator = 'OSE Proforma';
@@ -55,6 +58,7 @@ export async function exportProducts(products: Product[], categories: Category[]
     '• "Sadece fiyat güncelle" modunda yalnızca fiyat/döviz/KDV sütunları dikkate alınır, eşleşmeyen satırlar atlanır.',
     '• Döviz: TRY, USD veya EUR. Fiyatlama: "Sabit" ya da "Marj" (Marj seçilirse satış = alış × (1 + Kâr%)).',
     '• Görsel URL sütununa internet linki yazarsanız sistem görseli otomatik indirip saklar.',
+    '• Tedarikçi sütunu, Satın Alma → Tedarikçiler listesindeki adla eşleşir. Boş bırakılırsa mevcut tedarikçi korunur.',
   ].forEach((t, i) => {
     const r = info.addRow([t]);
     if (i === 0) r.font = { bold: true, size: 14 };
@@ -87,6 +91,7 @@ export async function exportProducts(products: Product[], categories: Category[]
           p.vatRate,
           p.active ? 'Evet' : 'Hayır',
           absUrl(p.photo),
+          (p.supplierId && supName.get(p.supplierId)) || '',
           ...cat.fields.map((f) => p.specs[f.key] || ''),
         ]);
       }
@@ -157,6 +162,7 @@ export default function ImportExport({
   onDone: () => void;
 }) {
   const { toast } = useUi();
+  const { suppliers } = useSuppliers(open);
   const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<'upsert' | 'prices'>('prices');
   const [rows, setRows] = useState<ParsedRow[] | null>(null);
@@ -173,6 +179,7 @@ export default function ImportExport({
     const byId = new Map(products.map((p) => [p.id, p]));
     const bySku = new Map(products.filter((p) => p.sku).map((p) => [norm(p.sku), p]));
     const catByName = new Map(categories.map((c) => [norm(c.label), c]));
+    const supByName = new Map(suppliers.map((x) => [norm(x.name), x.id]));
     const out: ParsedRow[] = [];
     for (const sh of sheets) {
       if (norm(sh.name) === 'bilgi' || sh.rows.length < 2) continue;
@@ -221,6 +228,7 @@ export default function ImportExport({
             unit: get('Birim') || 'Adet',
             active: get('Aktif') ? !['hayir', 'pasif', '0', 'false'].includes(norm(get('Aktif')!)) : true,
             photo: get('Görsel URL') || undefined,
+            supplierId: get('Tedarikçi') ? supByName.get(norm(get('Tedarikçi')!)) : undefined,
             specs: Object.fromEntries((cat?.fields || []).map((f) => [f.key, get(fieldHeader(f)) ?? get(f.label) ?? '']).filter(([, v]) => v)),
           });
           if (data.costPrice === undefined) data.costPrice = match?.costPrice ?? null;
@@ -237,6 +245,8 @@ export default function ImportExport({
         } else if (mode === 'upsert' && !name) {
           status = 'error';
           message = 'Ürün adı boş';
+        } else if (mode === 'upsert' && get('Tedarikçi') && !data.supplierId) {
+          message = `"${get('Tedarikçi')}" tedarikçisi bulunamadı – tedarikçi değişmeyecek`;
         }
         out.push({ sheet: sh.name, line: i + 2, data, match, status, message });
       });
@@ -333,7 +343,7 @@ export default function ImportExport({
             </div>
             <p className="text-sm text-muted">Tüm ürünleri (alış/satış fiyatları ve teknik özellikleriyle) kategori başına bir sayfa olacak şekilde Excel'e aktarın. Düzenleyip geri yükleyebilirsiniz.</p>
             <div className="flex flex-wrap gap-2">
-              <button className="btn-primary" onClick={() => exportProducts(products, categories).catch((e) => toast(errMsg(e), 'error'))}>
+              <button className="btn-primary" onClick={() => exportProducts(products, categories, false, suppliers).catch((e) => toast(errMsg(e), 'error'))}>
                 <FileSpreadsheet className="w-4 h-4" /> Ürünleri indir ({products.length})
               </button>
               <button className="btn-secondary" onClick={() => exportProducts([], categories, true).catch((e) => toast(errMsg(e), 'error'))}>

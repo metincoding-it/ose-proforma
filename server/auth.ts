@@ -35,7 +35,7 @@ export async function hashPassword(password: string, saltField?: string) {
   return { hash: toHex(bits), salt: `${iterations}:${toHex(salt.buffer as ArrayBuffer)}` };
 }
 
-function timingSafeEqual(a: string, b: string) {
+export function timingSafeEqual(a: string, b: string) {
   if (a.length !== b.length) return false;
   let r = 0;
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -50,6 +50,7 @@ interface UserRow {
   active: number;
   discount_limit: number | null;
   must_change_password: number;
+  vault_access?: number;
   created_at: string;
   last_login_at: string | null;
 }
@@ -63,6 +64,7 @@ export function userOut(r: UserRow): User {
     active: !!r.active,
     discountLimit: r.discount_limit,
     mustChangePassword: !!r.must_change_password,
+    vaultAccess: r.role === 'admin' || !!r.vault_access,
     createdAt: r.created_at,
     lastLoginAt: r.last_login_at,
   };
@@ -101,6 +103,11 @@ export async function sessionUser(env: Env, token: string | undefined): Promise<
     .bind(th, Date.now())
     .first<UserRow & { expires_at: number; token_hash: string }>();
   return row || null;
+}
+
+/** Oturumdaki çerez belirtecinin özeti (kasa kilidi oturuma bağlanır) */
+export async function sessionTokenHash(c: Parameters<MiddlewareHandler<AppEnv>>[0]): Promise<string> {
+  return sha256(getCookie(c, COOKIE) || '');
 }
 
 export async function hasSession(c: Parameters<MiddlewareHandler<AppEnv>>[0]) {
@@ -223,7 +230,7 @@ userRoutes.get('/', async (c) => {
 
 userRoutes.post('/', async (c) => {
   requireAdmin(c);
-  const body = await c.req.json<{ name: string; email: string; role: Role; password: string; discountLimit?: number | null }>();
+  const body = await c.req.json<{ name: string; email: string; role: Role; password: string; discountLimit?: number | null; vaultAccess?: boolean }>();
   const name = str(body.name, 100);
   const email = str(body.email, 200).toLowerCase();
   if (!name) fail(400, 'Ad soyad gerekli.');
@@ -236,9 +243,9 @@ userRoutes.post('/', async (c) => {
   const id = newId('usr');
   const dl = body.discountLimit == null || (body.discountLimit as unknown) === '' ? null : num(body.discountLimit);
   await c.env.DB.prepare(
-    'INSERT INTO users (id, email, name, role, password_hash, password_salt, active, discount_limit, must_change_password, created_at) VALUES (?,?,?,?,?,?,1,?,1,?)'
+    'INSERT INTO users (id, email, name, role, password_hash, password_salt, active, discount_limit, must_change_password, vault_access, created_at) VALUES (?,?,?,?,?,?,1,?,1,?,?)'
   )
-    .bind(id, email, name, role, hash, salt, dl, nowIso())
+    .bind(id, email, name, role, hash, salt, dl, body.vaultAccess ? 1 : 0, nowIso())
     .run();
   await audit(c, 'user.create', 'user', id, `${name} (${role})`);
   return c.json({ id });
@@ -247,7 +254,7 @@ userRoutes.post('/', async (c) => {
 userRoutes.put('/:id', async (c) => {
   requireAdmin(c);
   const id = c.req.param('id');
-  const body = await c.req.json<{ name: string; role: Role; active: boolean; discountLimit?: number | null; password?: string }>();
+  const body = await c.req.json<{ name: string; role: Role; active: boolean; discountLimit?: number | null; password?: string; vaultAccess?: boolean }>();
   const me = c.get('user');
   if (id === me.id && (body.role !== 'admin' || body.active === false)) {
     fail(400, 'Kendi yönetici yetkinizi kaldıramaz veya hesabınızı pasifleştiremezsiniz.');
@@ -255,11 +262,12 @@ userRoutes.put('/:id', async (c) => {
   const role: Role = body.role === 'admin' ? 'admin' : 'sales';
   const dl = body.discountLimit == null || (body.discountLimit as unknown) === '' ? null : num(body.discountLimit);
   const stmts = [
-    c.env.DB.prepare('UPDATE users SET name = ?, role = ?, active = ?, discount_limit = ? WHERE id = ?').bind(
+    c.env.DB.prepare('UPDATE users SET name = ?, role = ?, active = ?, discount_limit = ?, vault_access = ? WHERE id = ?').bind(
       str(body.name, 100),
       role,
       body.active ? 1 : 0,
       dl,
+      body.vaultAccess ? 1 : 0,
       id
     ),
   ];
@@ -271,6 +279,6 @@ userRoutes.put('/:id', async (c) => {
   }
   if (!body.active) stmts.push(c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id));
   await c.env.DB.batch(stmts);
-  await audit(c, 'user.update', 'user', id, `${body.name} (${role}${body.active ? '' : ', pasif'}${body.password ? ', şifre sıfırlandı' : ''})`);
+  await audit(c, 'user.update', 'user', id, `${body.name} (${role}${body.active ? '' : ', pasif'}${body.vaultAccess ? ', kasa erişimi' : ''}${body.password ? ', şifre sıfırlandı' : ''})`);
   return c.json({ ok: true });
 });

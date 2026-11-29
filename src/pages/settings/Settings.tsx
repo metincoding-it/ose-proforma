@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, FileText, FileType2, Landmark, BookImage, Bell, Sun, DatabaseBackup, Plus, Trash2, Upload, Download, Save, Send, FileUp, ChevronUp, ChevronDown, Eye, RotateCcw } from 'lucide-react';
+import { Building2, FileText, FileType2, Landmark, BookImage, Bell, Sun, DatabaseBackup, Wrench, Plus, Trash2, Upload, Download, Save, Send, FileUp, ChevronUp, ChevronDown, Eye, RotateCcw } from 'lucide-react';
 import type { AppSettings, BankAccount, Brochure, Currency, PdfTemplate, PdfTemplateKey, Quote } from '../../../shared/types';
 import { CURRENCIES, GROUP_ICON, GROUP_LABEL, PDF_TEMPLATE_KEYS, VAT_RATES } from '../../../shared/types';
 import { DEFAULT_PDF, mergeSettings } from '../../../shared/catalog';
@@ -10,7 +10,7 @@ import { useData, useUi } from '../../lib/store';
 import { fileSize, fmtDateTime } from '../../lib/format';
 import { PageHeader, Field, ImageField, NumberInput, Segmented, Toggle, Spinner, compressImage, DynIcon } from '../../components/ui';
 
-type Tab = 'company' | 'quote' | 'pdf' | 'banks' | 'brochures' | 'notify' | 'ges' | 'data';
+type Tab = 'company' | 'quote' | 'pdf' | 'banks' | 'brochures' | 'notify' | 'ges' | 'service' | 'data';
 const TABS: { id: Tab; label: string; icon: typeof Building2 }[] = [
   { id: 'company', label: 'Firma Bilgileri', icon: Building2 },
   { id: 'quote', label: 'Teklif Varsayılanları', icon: FileText },
@@ -19,6 +19,7 @@ const TABS: { id: Tab; label: string; icon: typeof Building2 }[] = [
   { id: 'brochures', label: 'Broşür Sayfaları', icon: BookImage },
   { id: 'notify', label: 'Bildirimler', icon: Bell },
   { id: 'ges', label: 'GES Hesaplama', icon: Sun },
+  { id: 'service', label: 'Servis & Garanti', icon: Wrench },
   { id: 'data', label: 'Yedekleme', icon: DatabaseBackup },
 ];
 
@@ -624,6 +625,38 @@ export default function SettingsPage() {
               </Field>
               <Field label="Maksimum DC/AC oranı" hint="Inverter önerisinde kullanılır (genelde 1,2–1,3)">
                 <NumberInput value={s.ges.dcAcMax} onChange={(v) => up('ges', { dcAcMax: v })} />
+              </Field>
+            </div>
+          )}
+
+          {tab === 'service' && (
+            <div className="space-y-5">
+              <p className="text-sm text-muted">
+                Kurulum tamamlanırken cihazlara bu süreler varsayılan olarak atanır (cihaz bazında değiştirilebilir). Bakım aralığı 0 ise periyodik bakım hatırlatması oluşturulmaz.
+              </p>
+              <div className="card overflow-hidden">
+                <div className="grid grid-cols-[minmax(0,1fr)_110px_110px] gap-2 px-4 py-2.5 text-xs font-bold text-muted border-b border-line">
+                  <span>Ana kategori</span>
+                  <span>Garanti (ay)</span>
+                  <span>Bakım (ay)</span>
+                </div>
+                {PDF_TEMPLATE_KEYS.map((k) => (
+                  <div key={k} className="grid grid-cols-[minmax(0,1fr)_110px_110px] gap-2 px-4 py-2.5 items-center border-b border-line last:border-0">
+                    <span className="flex items-center gap-2 font-semibold text-sm">
+                      <DynIcon name={GROUP_ICON[k === 'genel' ? '' : k]} className="w-4 h-4 text-primary" /> {GROUP_LABEL[k === 'genel' ? '' : k]}
+                    </span>
+                    <NumberInput className="input-sm" value={s.service.warrantyMonths[k]} onChange={(v) => up('service', { warrantyMonths: { ...s.service.warrantyMonths, [k]: v } })} />
+                    <NumberInput className="input-sm" value={s.service.maintenanceMonths[k]} onChange={(v) => up('service', { maintenanceMonths: { ...s.service.maintenanceMonths, [k]: v } })} />
+                  </div>
+                ))}
+              </div>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <Field label="Hatırlatma penceresi" hint="Bakım ve garanti bitişleri bu kadar gün kala panelde ve servis listesinde görünür">
+                  <NumberInput value={s.service.reminderDays} onChange={(v) => up('service', { reminderDays: v })} suffix="gün" />
+                </Field>
+              </div>
+              <Field label="Servis formu alt metni" hint="Müşterinin imzasının üstünde görünen onay cümlesi">
+                <textarea className="input min-h-[80px]" value={s.service.formFooter} onChange={(e) => up('service', { formFooter: e.target.value })} />
               </Field>
             </div>
           )}

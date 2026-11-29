@@ -18,6 +18,9 @@ const SettingsPage = lazy(() => import('./pages/settings/Settings'));
 const UsersPage = lazy(() => import('./pages/settings/Users'));
 const AuditPage = lazy(() => import('./pages/settings/Audit'));
 const PublicQuote = lazy(() => import('./pages/PublicQuote'));
+const ServicePage = lazy(() => import('./pages/service/Service'));
+const VaultPage = lazy(() => import('./pages/vault/Vault'));
+const Purchasing = lazy(() => import('./pages/purchasing/Purchasing'));
 
 function Protected() {
   const { loading, user, needsSetup, error } = useAuth();
@@ -36,8 +39,11 @@ function Protected() {
             <Route path="musteriler/:id" element={<CustomerDetail />} />
             <Route path="urunler" element={<Products />} />
             <Route path="paketler" element={<Kits />} />
+            <Route path="servis" element={<ServicePage />} />
+            {user.vaultAccess && <Route path="kasa" element={<VaultPage />} />}
             {user.role === 'admin' && (
               <>
+                <Route path="satin-alma" element={<Purchasing />} />
                 <Route path="ayarlar" element={<SettingsPage />} />
                 <Route path="kullanicilar" element={<UsersPage />} />
                 <Route path="islem-kaydi" element={<AuditPage />} />

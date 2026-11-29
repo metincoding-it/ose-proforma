@@ -7,6 +7,7 @@ import { api, errMsg } from '../../lib/api';
 import { useAuth, useUi } from '../../lib/store';
 import { fmtMoney, fmtDate, fmtTry, daysUntil } from '../../lib/format';
 import { PageHeader, PageLoader, StatusBadge, Empty } from '../../components/ui';
+import { OfflineDraftsCard } from '../../components/OfflineStatus';
 
 const FILTERS = [
   { v: '', label: 'Tümü' },
@@ -83,6 +84,7 @@ export default function QuotesList() {
           </button>
         }
       />
+      <OfflineDraftsCard />
       <div className="flex flex-col lg:flex-row gap-3 mb-4">
         <div className="relative flex-1">
           <Search className="w-5 h-5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />

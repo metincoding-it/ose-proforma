@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { Plus, Search, PencilLine, Trash2, FileSpreadsheet, Settings2, Percent, AlertTriangle, Package, Copy } from 'lucide-react';
+import { Plus, Search, PencilLine, Trash2, FileSpreadsheet, Settings2, Percent, AlertTriangle, Package, Copy, Truck } from 'lucide-react';
+import { useSuppliers } from '../../lib/suppliers';
 import type { Category, CategoryGroup, Product } from '../../../shared/types';
 import { GROUP_LABEL, MAIN_GROUPS } from '../../../shared/types';
 import { productSummary, productTitle } from '../../../shared/catalog';
@@ -27,6 +28,8 @@ export default function Products() {
   const [io, setIo] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [adjust, setAdjust] = useState(false);
+  const [assign, setAssign] = useState<string | null>(null);
+  const { suppliers, reload: reloadSuppliers } = useSuppliers(isAdmin);
   const [pct, setPct] = useState(5);
   const [target, setTarget] = useState<'sale' | 'cost' | 'both'>('sale');
 
@@ -103,6 +106,18 @@ export default function Products() {
       toast(`${selected.size} ürünün fiyatı %${pct} güncellendi.`);
       setSelected(new Set());
       setAdjust(false);
+    } catch (e) {
+      toast(errMsg(e), 'error');
+    }
+  };
+
+  const runAssign = async () => {
+    try {
+      await api.post('/purchasing/assign', { productIds: [...selected], supplierId: assign || null });
+      await Promise.all([reloadCatalog(), reloadSuppliers()]);
+      toast(`${selected.size} ürünün tedarikçisi güncellendi.`);
+      setSelected(new Set());
+      setAssign(null);
     } catch (e) {
       toast(errMsg(e), 'error');
     }
@@ -212,6 +227,9 @@ export default function Products() {
               <span className="text-sm font-bold">{selected.size} ürün seçildi</span>
               <button className="btn-sm btn bg-white text-primary lg:bg-primary lg:text-primary-fg" onClick={() => setAdjust(true)}>
                 <Percent className="w-4 h-4" /> Toplu fiyat güncelle
+              </button>
+              <button className="btn-sm btn bg-white text-primary lg:bg-primary lg:text-primary-fg" onClick={() => setAssign(suppliers[0]?.id || '')}>
+                <Truck className="w-4 h-4" /> Tedarikçi ata
               </button>
               <button className="btn-sm btn text-current opacity-90 hover:opacity-100" onClick={() => setSelected(new Set())}>
                 Seçimi temizle
@@ -346,6 +364,31 @@ export default function Products() {
                 />
               </Field>
               <p className="text-xs text-muted">“Kâr % ile hesapla” modundaki ürünlerde alış fiyatı değişince satış fiyatı otomatik yeniden hesaplanır.</p>
+            </div>
+          </Modal>
+          <Modal
+            open={assign !== null}
+            onClose={() => setAssign(null)}
+            title="Tedarikçi Ata"
+            size="sm"
+            footer={
+              <button className="btn-primary" onClick={runAssign}>
+                Uygula
+              </button>
+            }
+          >
+            <div className="space-y-4">
+              <p className="text-sm text-muted">Seçili {selected.size} ürün satın alma listesinde bu tedarikçi altında gruplanır.</p>
+              <Field label="Tedarikçi" hint={suppliers.length ? undefined : 'Henüz tedarikçi yok – Satın Alma → Tedarikçiler bölümünden ekleyin.'}>
+                <select className="input" value={assign || ''} onChange={(e) => setAssign(e.target.value)}>
+                  <option value="">— Tedarikçiyi kaldır —</option>
+                  {suppliers.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </div>
           </Modal>
         </>

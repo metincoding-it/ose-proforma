@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, Plus, PencilLine, Trash2, Phone, Mail, MapPin, Receipt, MessageCircle, FileText } from 'lucide-react';
 import type { Customer, QuoteSummary } from '../../../shared/types';
 import { api, errMsg } from '../../lib/api';
@@ -8,6 +8,7 @@ import { fmtMoney, fmtDate, fmtTry, waLink } from '../../lib/format';
 import { PageLoader, StatusBadge, Empty, StatCard } from '../../components/ui';
 import CustomerForm from './CustomerForm';
 import { CheckCircle2, Hourglass } from 'lucide-react';
+import { CustomerDevices, CustomerTabs, CustomerVault, type CustomerTab } from './CustomerAssets';
 
 export default function CustomerDetail() {
   const { id } = useParams();
@@ -18,6 +19,9 @@ export default function CustomerDetail() {
   const [quotes, setQuotes] = useState<QuoteSummary[]>([]);
   const [error, setError] = useState('');
   const [edit, setEdit] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('sekme') as CustomerTab) || 'quotes';
+  const setTab = (t: CustomerTab) => setParams(t === 'quotes' ? {} : { sekme: t }, { replace: true });
 
   const load = () =>
     api
@@ -113,30 +117,35 @@ export default function CustomerDetail() {
             <StatCard label="Onaylanan ciro" value={fmtTry(approved.reduce((s, q) => s + q.grandTry, 0), true)} sub={`${approved.length} teklif`} icon={CheckCircle2} tone="emerald" />
             <StatCard label="Bekleyen" value={pending.length} sub={fmtTry(pending.reduce((s, q) => s + q.grandTry, 0), true)} icon={Hourglass} tone="amber" />
           </div>
-          <div className="card overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-line font-extrabold">Teklif Geçmişi</div>
-            {quotes.length === 0 ? (
-              <p className="p-6 text-sm text-muted">Bu müşteriye henüz teklif verilmedi.</p>
-            ) : (
-              <div className="divide-y divide-line">
-                {quotes.map((q) => (
-                  <Link key={q.id} to={`/teklifler/${q.id}`} className={`flex items-center gap-3 px-5 py-3 hover:bg-surface-2 ${q.supersededBy ? 'opacity-55' : ''}`}>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm">{q.number}</span>
-                        <StatusBadge status={q.status} />
-                        {q.supersededBy && <span className="text-[11px] text-muted">eski revizyon</span>}
+          <CustomerTabs tab={tab} onChange={setTab} quoteCount={active.length} />
+          {tab === 'devices' && <CustomerDevices customer={c} />}
+          {tab === 'vault' && <CustomerVault customer={c} />}
+          {tab === 'quotes' && (
+            <div className="card overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-line font-extrabold">Teklif Geçmişi</div>
+              {quotes.length === 0 ? (
+                <p className="p-6 text-sm text-muted">Bu müşteriye henüz teklif verilmedi.</p>
+              ) : (
+                <div className="divide-y divide-line">
+                  {quotes.map((q) => (
+                    <Link key={q.id} to={`/teklifler/${q.id}`} className={`flex items-center gap-3 px-5 py-3 hover:bg-surface-2 ${q.supersededBy ? 'opacity-55' : ''}`}>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm">{q.number}</span>
+                          <StatusBadge status={q.status} />
+                          {q.supersededBy && <span className="text-[11px] text-muted">eski revizyon</span>}
+                        </div>
+                        <div className="text-xs text-muted truncate">
+                          {q.title || '—'} • {fmtDate(q.createdAt)}
+                        </div>
                       </div>
-                      <div className="text-xs text-muted truncate">
-                        {q.title || '—'} • {fmtDate(q.createdAt)}
-                      </div>
-                    </div>
-                    <div className="font-extrabold tabular-nums text-sm">{fmtMoney(q.grand, q.currency)}</div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
+                      <div className="font-extrabold tabular-nums text-sm">{fmtMoney(q.grand, q.currency)}</div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
       <CustomerForm open={edit} onClose={() => setEdit(false)} initial={c} onSaved={(nc) => setC({ ...c, ...nc })} />

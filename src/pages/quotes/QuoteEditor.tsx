@@ -35,12 +35,15 @@ import {
   Lock,
   Minus,
   SlidersHorizontal,
+  Truck,
+  ClipboardCheck,
 } from 'lucide-react';
 import type { CategoryGroup, Currency, Customer, GesInfo, Quote, QuoteEvent, QuoteLine, QuoteStatus } from '../../../shared/types';
 import { CURRENCIES, CURRENCY_SYMBOL, GROUP_ICON, GROUP_LABEL, MAIN_GROUPS, QUOTE_STATUSES, STATUS_LABEL, VAT_RATES } from '../../../shared/types';
 import { calcQuote, convert, type LineCalc } from '../../../shared/calc';
 import { UNIT_OPTIONS, dominantGroup } from '../../../shared/catalog';
-import { api, ApiError, errMsg } from '../../lib/api';
+import { api, ApiError, errMsg, isNetworkError } from '../../lib/api';
+import { deleteDraft, getDraft, lockDraft, newDraftId, saveDraft, unlockDraft } from '../../lib/offline';
 import { useAuth, useData, useUi } from '../../lib/store';
 import { fmtMoney, fmtNum, fmtDateTime, fmtRelative, fmtDate, waLink, daysUntil } from '../../lib/format';
 import { Modal, PageLoader, StatusBadge, Segmented, Toggle, Thumb, NumberInput, Field, Spinner, Empty, DynIcon } from '../../components/ui';
@@ -49,6 +52,7 @@ import { CustomerFields, emptyCustomer } from '../customers/CustomerForm';
 import ProductPicker from './ProductPicker';
 import GesWizard from './GesWizard';
 import { customLine, emptyQuote, sectionLine, termsFromTemplate, termsUntouched, templateHeader } from './quoteUtils';
+import InstallModal from '../service/InstallModal';
 
 interface Revision {
   id: string;
@@ -489,6 +493,10 @@ export default function QuoteEditor() {
   const summaryRef = useRef<HTMLDivElement>(null);
   const [saveCustomer, setSaveCustomer] = useState(true);
   const [ratesBusy, setRatesBusy] = useState(false);
+  const [install, setInstall] = useState(false);
+  // Çevrimdışı taslak (cihazda saklanan, henüz sunucuya gönderilmemiş yeni teklif)
+  const [localDraft, setLocalDraft] = useState('');
+  const localDraftRef = useRef('');
   const loadedFor = useRef('');
 
   const fetchRates = useCallback(
@@ -512,9 +520,35 @@ export default function QuoteEditor() {
 
   // Yükleme
   useEffect(() => {
-    if (!ready || loadedFor.current === id) return;
-    loadedFor.current = id;
+    const loadKey = isNew && params.get('taslak') ? `yeni:${params.get('taslak')}` : id;
+    if (!ready || loadedFor.current === loadKey || (loadKey.startsWith('yeni:') && loadKey === `yeni:${localDraftRef.current}`)) return;
+    loadedFor.current = loadKey;
     setError('');
+    if (isNew && params.get('taslak')) {
+      const tid = params.get('taslak')!;
+      localDraftRef.current = tid;
+      setLocalDraft(tid);
+      lockDraft(tid);
+      setEvents([]);
+      setRevisions([]);
+      getDraft(tid).then((d) => {
+        if (d) {
+          setQ(d.quote);
+          setSaveCustomer(d.saveCustomer);
+          setDirty(false);
+        } else {
+          // Taslak bu arada gönderilmiş veya silinmiş
+          toast('Bu çevrimdışı taslak artık cihazda yok (gönderilmiş olabilir).', 'info');
+          navigate('/teklifler', { replace: true });
+        }
+      });
+      return;
+    }
+    if (localDraftRef.current) {
+      unlockDraft(localDraftRef.current);
+      localDraftRef.current = '';
+      setLocalDraft('');
+    }
     if (isNew) {
       const tur = params.get('tur') as CategoryGroup | null;
       const draft = emptyQuote(settings, brochures, tur && (MAIN_GROUPS as string[]).includes(tur) ? tur : '');
@@ -552,7 +586,14 @@ export default function QuoteEditor() {
         })
         .catch((e) => setError(errMsg(e)));
     }
-  }, [id, isNew, ready, settings, brochures, fetchRates, params]);
+  }, [id, isNew, ready, settings, brochures, fetchRates, params]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(
+    () => () => {
+      if (localDraftRef.current) unlockDraft(localDraftRef.current);
+    },
+    []
+  );
 
   const update = useCallback((patch: Partial<Quote> | ((q: Quote) => Quote)) => {
     setQ((prev) => (prev ? (typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }) : prev));
@@ -573,9 +614,25 @@ export default function QuoteEditor() {
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
 
+  const saveOffline = useCallback(async (): Promise<null> => {
+    if (!q) return null;
+    const tid = localDraftRef.current || newDraftId();
+    await saveDraft({ localId: tid, quote: q, saveCustomer });
+    if (!localDraftRef.current) {
+      localDraftRef.current = tid;
+      setLocalDraft(tid);
+      lockDraft(tid);
+      navigate(`/teklifler/yeni?taslak=${tid}`, { replace: true });
+    }
+    setDirty(false);
+    toast('İnternet yok – teklif cihaza taslak olarak kaydedildi. Bağlantı gelince gönderilecek.', 'info');
+    return null;
+  }, [q, saveCustomer, navigate, toast]);
+
   const save = useCallback(
     async (silent = false): Promise<Quote | null> => {
       if (!q) return null;
+      if (isNew && !navigator.onLine) return saveOffline();
       setSaving(true);
       try {
         let draft = q;
@@ -597,6 +654,12 @@ export default function QuoteEditor() {
           }
         }
         const r = isNew ? await api.post<{ quote: Quote }>('/quotes', draft) : await api.put<{ quote: Quote }>(`/quotes/${draft.id}`, draft);
+        if (isNew && localDraftRef.current) {
+          unlockDraft(localDraftRef.current);
+          await deleteDraft(localDraftRef.current);
+          localDraftRef.current = '';
+          setLocalDraft('');
+        }
         setQ(r.quote);
         setDirty(false);
         if (!silent) toast(isNew ? `${r.quote.number} oluşturuldu.` : 'Teklif kaydedildi.');
@@ -609,6 +672,7 @@ export default function QuoteEditor() {
         }
         return r.quote;
       } catch (e) {
+        if (isNew && isNetworkError(e)) return saveOffline();
         if (e instanceof ApiError && e.code === 'VERSION_CONFLICT') {
           const ok = await confirm({ title: 'Çakışma', message: `${e.message}\n\nGüncel hali yüklensin mi? (Kaydedilmemiş değişiklikleriniz kaybolur)`, confirmText: 'Yeniden yükle' });
           if (ok) {
@@ -628,7 +692,7 @@ export default function QuoteEditor() {
         setSaving(false);
       }
     },
-    [q, isNew, saveCustomer, toast, navigate, confirm, id]
+    [q, isNew, saveCustomer, toast, navigate, confirm, id, saveOffline]
   );
 
   useEffect(() => {
@@ -687,7 +751,15 @@ export default function QuoteEditor() {
 
   const makePdf = async (mode: 'download' | 'preview') => {
     let cq: Quote | null = q;
-    if (dirty || isNew) cq = await save(true);
+    if (isNew && !navigator.onLine) {
+      // Çevrimdışı: taslağı cihaza kaydet, numarasız "TASLAK" önizleme göster
+      if (dirty || !localDraftRef.current) await saveOffline();
+      if (mode === 'download') {
+        toast('Çevrimdışısınız: teklif numarası bağlantı gelince verilir. Şimdilik PDF önizleme yapabilirsiniz.', 'info');
+        return;
+      }
+      cq = { ...q, number: 'TASLAK' };
+    } else if (dirty || isNew) cq = await save(true);
     if (!cq) return;
     if (cq.approvalRequired && mode === 'download') {
       toast('Limit üstü iskonto yönetici onayı bekliyor. Şimdilik sadece önizleme yapabilirsiniz.', 'error');
@@ -696,7 +768,7 @@ export default function QuoteEditor() {
     setPdfBusy(mode);
     try {
       let token = cq.publicToken;
-      if (!token && mode === 'download') {
+      if (!token && mode === 'download' && cq.id) {
         const r = await api.post<{ token: string; quote: Quote }>(`/quotes/${cq.id}/share`, { markSent: false });
         token = r.token;
         cq = r.quote;
@@ -812,9 +884,10 @@ export default function QuoteEditor() {
               {!isNew && <StatusBadge status={q.status} className="hidden sm:inline-flex" />}
               {q.approvalRequired && <span className="chip bg-rose-500/15 text-rose-500">Onay Bekliyor</span>}
               {dirty && <span className="chip bg-amber-500/15 text-amber-600 dark:text-amber-400">Kaydedilmedi</span>}
+              {localDraft && <span className="chip bg-sky-500/15 text-sky-600 dark:text-sky-300">Cihazda taslak – gönderilmedi</span>}
             </div>
             <div className="text-xs text-muted mt-0.5 truncate">
-              {isNew ? 'Taslak – ilk kayıtta numara verilir' : `${q.createdByName || ''} • ${fmtDateTime(q.createdAt)}${q.viewCount ? ` • ${q.viewCount} kez görüntülendi` : ''}`}
+              {isNew ? (localDraft ? 'Çevrimdışı taslak – internet gelince Kaydet ile gönderin' : 'Taslak – ilk kayıtta numara verilir') : `${q.createdByName || ''} • ${fmtDateTime(q.createdAt)}${q.viewCount ? ` • ${q.viewCount} kez görüntülendi` : ''}`}
             </div>
           </div>
         </div>
@@ -880,6 +953,16 @@ export default function QuoteEditor() {
                           Hazır paket olarak kaydet
                         </MenuItem>
                       )}
+                      {isAdmin && (
+                        <MenuItem icon={Truck} onClick={() => { setMenu(false); navigate(`/satin-alma?teklif=${q.id}`); }}>
+                          Satın alma listesi (tedarikçiye)
+                        </MenuItem>
+                      )}
+                      {q.status === 'approved' && (
+                        <MenuItem icon={ClipboardCheck} onClick={() => { setMenu(false); setInstall(true); }}>
+                          Kurulumu tamamla (seri no)
+                        </MenuItem>
+                      )}
                       {(isAdmin || (q.createdBy === user?.id && q.status === 'draft')) && (
                         <MenuItem icon={Trash2} danger onClick={() => action('delete')}>
                           Teklifi sil
@@ -894,6 +977,20 @@ export default function QuoteEditor() {
           </div>
         </div>
       </div>
+
+      {!isNew && q.status === 'approved' && !q.supersededBy && (
+        <div className="card p-3 mb-4 border-emerald-500/40 bg-emerald-500/5 text-sm flex flex-wrap items-center gap-2">
+          <span className="font-semibold flex-1 min-w-[180px]">Teklif onaylandı. Sıradaki adımlar:</span>
+          {isAdmin && (
+            <button className="btn-secondary btn-sm" onClick={() => navigate(`/satin-alma?teklif=${q.id}`)}>
+              <Truck className="w-4 h-4" /> Malzeme siparişi
+            </button>
+          )}
+          <button className="btn-primary btn-sm" onClick={() => setInstall(true)}>
+            <ClipboardCheck className="w-4 h-4" /> Kurulumu tamamla
+          </button>
+        </div>
+      )}
 
       {q.supersededBy && (
         <div className="card p-3.5 mb-4 border-amber-500/40 bg-amber-500/5 text-sm flex items-center gap-2">
@@ -1317,6 +1414,14 @@ export default function QuoteEditor() {
       </div>
 
       <ProductPicker open={!!picker} initialTab={picker || 'products'} onClose={() => setPicker('')} onAdd={addLines} existing={q.lines} group={q.options.group || ''} />
+      {install && (
+        <InstallModal
+          open={install}
+          onClose={() => setInstall(false)}
+          quote={q}
+          onDone={() => api.get<{ events: QuoteEvent[] }>(`/quotes/${q.id}`).then((d) => setEvents(d.events)).catch(() => null)}
+        />
+      )}
       <GesWizard open={ges} onClose={() => setGes(false)} onApply={applyGes} />
       {share && <ShareModal open={!!share} onClose={() => setShare('')} q={q} url={share} />}
     </div>

@@ -22,6 +22,7 @@ export interface ProductRow {
   specs: string;
   unit: string;
   photo: string | null;
+  supplier_id?: string | null;
   cost_price: number | null;
   cost_currency: string;
   pricing_mode: string;
@@ -46,6 +47,7 @@ export function productOut(r: ProductRow, admin: boolean): Product {
     specs: parseJson(r.specs, {}),
     unit: r.unit || 'Adet',
     photo: r.photo || '',
+    supplierId: r.supplier_id || null,
     salePrice: r.sale_price,
     saleCurrency: cur(r.sale_currency),
     vatRate: r.vat_rate,
@@ -223,6 +225,13 @@ async function normalizeProduct(env: Env, input: ProductInput, existing?: Produc
   };
 }
 
+/** Tedarikçi alanı ayrı güncellenir: istekte hiç yoksa (undefined) mevcut değer korunur */
+function supplierStmt(env: Env, id: string, supplierId: unknown) {
+  if (supplierId === undefined) return null;
+  const v = str(supplierId, 60) || null;
+  return env.DB.prepare('UPDATE products SET supplier_id = ? WHERE id = ?').bind(v, id);
+}
+
 async function skuConflict(env: Env, sku: string | null, exceptId?: string) {
   if (!sku) return;
   const row = await env.DB.prepare('SELECT id, name FROM products WHERE sku = ? AND id <> ?').bind(sku, exceptId || '').first<{ id: string; name: string }>();
@@ -311,6 +320,7 @@ catalogRoutes.post('/products', async (c) => {
   )
     .bind(id, p.categoryId, p.sku, p.brand, p.name, p.description, p.specs, p.unit, p.photo, p.costPrice, p.costCurrency, p.pricingMode, p.marginPct, p.salePrice, p.saleCurrency, p.vatRate, p.active, p.priceUpdatedAt, now, now)
     .run();
+  await supplierStmt(c.env, id, input.supplierId)?.run();
   await audit(c, 'product.create', 'product', id, `${p.brand} ${p.name}`.trim());
   const row = await c.env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(id).first<ProductRow>();
   return c.json({ product: productOut(row!, true) });
@@ -334,6 +344,7 @@ catalogRoutes.put('/products/:id', async (c) => {
     .bind(p.categoryId, p.sku, p.brand, p.name, p.description, p.specs, p.unit, p.photo, p.costPrice, p.costCurrency, p.pricingMode, p.marginPct, p.salePrice, p.saleCurrency, p.vatRate, p.active, p.priceUpdatedAt, nowIso(), id, existing.version)
     .run();
   if (!res.meta.changes) fail(409, 'Bu ürün aynı anda başka biri tarafından değiştirildi. Sayfayı yenileyin.', 'VERSION_CONFLICT');
+  await supplierStmt(c.env, id, input.supplierId)?.run();
   const priceNote =
     existing.sale_price !== p.salePrice || existing.sale_currency !== p.saleCurrency
       ? ` | Satış: ${existing.sale_price} ${existing.sale_currency} → ${p.salePrice} ${p.saleCurrency}`
@@ -417,14 +428,19 @@ catalogRoutes.post('/products/bulk', async (c) => {
           `UPDATE products SET category_id=?, sku=?, brand=?, name=?, description=?, specs=?, unit=?, photo=?, cost_price=?, cost_currency=?, pricing_mode=?, margin_pct=?, sale_price=?, sale_currency=?, vat_rate=?, active=?, price_updated_at=?, updated_at=?, version=version+1 WHERE id=?`
         ).bind(p.categoryId, p.sku, p.brand, p.name, p.description, p.specs, p.unit, p.photo, p.costPrice, p.costCurrency, p.pricingMode, p.marginPct, p.salePrice, p.saleCurrency, p.vatRate, p.active, p.priceUpdatedAt, now, existing.id)
       );
+      const ss = supplierStmt(c.env, existing.id, r.supplierId);
+      if (ss) stmts.push(ss);
       updated++;
     } else {
+      const newPid = newId('prd');
       stmts.push(
         c.env.DB.prepare(
           `INSERT INTO products (id, category_id, sku, brand, name, description, specs, unit, photo, cost_price, cost_currency, pricing_mode, margin_pct, sale_price, sale_currency, vat_rate, active, price_updated_at, created_at, updated_at, version)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
-        ).bind(newId('prd'), p.categoryId, p.sku, p.brand, p.name, p.description, p.specs, p.unit, p.photo, p.costPrice, p.costCurrency, p.pricingMode, p.marginPct, p.salePrice, p.saleCurrency, p.vatRate, p.active, p.priceUpdatedAt, now, now)
+        ).bind(newPid, p.categoryId, p.sku, p.brand, p.name, p.description, p.specs, p.unit, p.photo, p.costPrice, p.costCurrency, p.pricingMode, p.marginPct, p.salePrice, p.saleCurrency, p.vatRate, p.active, p.priceUpdatedAt, now, now)
       );
+      const ss = supplierStmt(c.env, newPid, r.supplierId);
+      if (ss) stmts.push(ss);
       created++;
     }
   }
@@ -620,6 +636,22 @@ function sanitizeTemplate(t: PdfTemplate): PdfTemplate {
   };
 }
 
+function sanitizeServiceSettings(s: AppSettings['service']): AppSettings['service'] {
+  const months = (v: unknown, max: number) => Math.max(0, Math.min(max, Math.round(num(v))));
+  const warrantyMonths = {} as AppSettings['service']['warrantyMonths'];
+  const maintenanceMonths = {} as AppSettings['service']['maintenanceMonths'];
+  for (const k of PDF_TEMPLATE_KEYS) {
+    warrantyMonths[k] = months(s.warrantyMonths?.[k], 360);
+    maintenanceMonths[k] = months(s.maintenanceMonths?.[k], 60);
+  }
+  return {
+    warrantyMonths,
+    maintenanceMonths,
+    reminderDays: Math.max(1, Math.min(180, Math.round(num(s.reminderDays, 30)))),
+    formFooter: str(s.formFooter, 1000),
+  };
+}
+
 catalogRoutes.get('/settings', async (c) => {
   const settings = await loadSettings(c.env);
   const brochures = await listBrochures(c.env);
@@ -640,6 +672,7 @@ catalogRoutes.put('/settings', async (c) => {
   merged.quote.delivery = merged.pdf.genel.delivery;
   merged.quote.warranty = merged.pdf.genel.warranty;
   merged.quote.notes = merged.pdf.genel.notes;
+  merged.service = sanitizeServiceSettings(merged.service);
   await c.env.DB.batch([
     setSettingStmt(c.env, 'company', merged.company),
     setSettingStmt(c.env, 'quote', merged.quote),
@@ -647,6 +680,7 @@ catalogRoutes.put('/settings', async (c) => {
     setSettingStmt(c.env, 'notify', merged.notify),
     setSettingStmt(c.env, 'ges', merged.ges),
     setSettingStmt(c.env, 'pdf', merged.pdf),
+    setSettingStmt(c.env, 'service', merged.service),
     auditStmt(c, 'settings.update', 'settings', null, Object.keys(body).join(', ')),
   ]);
   return c.json({ settings: merged });

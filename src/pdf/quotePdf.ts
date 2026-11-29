@@ -27,7 +27,7 @@ const dateFmt = (iso?: string | null) => {
   const d = iso.length === 10 ? new Date(iso + 'T12:00:00') : new Date(iso);
   return d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
-function hexToRgb(hex: string): [number, number, number] {
+export function hexToRgb(hex: string): [number, number, number] {
   const h = (hex || '#00b8e6').replace('#', '');
   const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -37,7 +37,7 @@ const mix = (rgb: [number, number, number], w: number): [number, number, number]
 const darken = (rgb: [number, number, number], f: number): [number, number, number] => rgb.map((c) => Math.round(c * f)) as [number, number, number];
 
 let fontCache: Record<string, string> | null = null;
-async function loadFonts(): Promise<Record<string, string>> {
+export async function loadFonts(): Promise<Record<string, string>> {
   if (fontCache) return fontCache;
   const files = { normal: 'Inter-400Regular.ttf', semibold: 'Inter-600SemiBold.ttf', bold: 'Inter-700Bold.ttf', heavy: 'Inter-800ExtraBold.ttf' };
   const out: Record<string, string> = {};
@@ -54,7 +54,7 @@ async function loadFonts(): Promise<Record<string, string>> {
   return out;
 }
 
-interface LoadedImage {
+export interface LoadedImage {
   data: string;
   w: number;
   h: number;
@@ -68,7 +68,7 @@ function imgUrl(src: string, proxyToken?: string | null) {
   return src;
 }
 
-async function loadImage(src: string | undefined, opts: { png?: boolean; max?: number; proxyToken?: string | null } = {}): Promise<LoadedImage | null> {
+export async function loadImage(src: string | undefined, opts: { png?: boolean; max?: number; proxyToken?: string | null } = {}): Promise<LoadedImage | null> {
   if (!src) return null;
   try {
     const img = await new Promise<HTMLImageElement>((res, rej) => {
@@ -97,7 +97,7 @@ async function loadImage(src: string | undefined, opts: { png?: boolean; max?: n
   }
 }
 
-function drawContain(doc: JsPDF, img: LoadedImage, x: number, y: number, w: number, h: number) {
+export function drawContain(doc: JsPDF, img: LoadedImage, x: number, y: number, w: number, h: number) {
   const s = Math.min(w / img.w, h / img.h);
   const dw = img.w * s;
   const dh = img.h * s;

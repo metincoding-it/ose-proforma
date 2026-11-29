@@ -30,6 +30,8 @@ export interface User {
   active: boolean;
   discountLimit: number | null;
   mustChangePassword?: boolean;
+  /** Credential kasasına erişim (yöneticiler her zaman erişir) */
+  vaultAccess?: boolean;
   createdAt?: string;
   lastLoginAt?: string | null;
 }
@@ -115,6 +117,8 @@ export interface Product {
   specs: Record<string, string>;
   unit: string;
   photo: string;
+  /** Varsayılan tedarikçi (satın alma listesi bu alana göre gruplanır) */
+  supplierId?: string | null;
   /** Sadece admin rolüne gönderilir */
   costPrice?: number | null;
   costCurrency?: Currency;
@@ -413,6 +417,7 @@ export interface AppSettings {
   notify: NotifySettings;
   ges: GesSettings;
   pdf: Record<PdfTemplateKey, PdfTemplate>;
+  service: ServiceSettings;
 }
 
 export interface Brochure {
@@ -445,4 +450,235 @@ export interface DashboardData {
   approvals: QuoteSummary[];
   stalePrices?: number;
   topCustomers: { id: string; name: string; total: number; count: number }[];
+}
+
+// ---------------- TEDARİK / SATIN ALMA ----------------
+
+export interface Supplier {
+  id: string;
+  name: string;
+  contact: string;
+  phone: string;
+  email: string;
+  notes: string;
+  productCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** Satın alma listesine giren tek bir kalemin hangi tekliften ne kadar geldiği */
+export interface BomSource {
+  quoteId: string;
+  number: string;
+  customerName: string;
+  qty: number;
+}
+
+export interface BomItem {
+  /** Gruplama anahtarı: ürün ID'si, yoksa stok kodu, yoksa normalize başlık */
+  key: string;
+  productId: string | null;
+  sku: string;
+  brand: string;
+  model: string;
+  unit: string;
+  categoryLabel: string;
+  supplierId: string | null;
+  qty: number;
+  sources: BomSource[];
+  /** Sadece admin */
+  unitCost?: number | null;
+  costCurrency?: Currency;
+}
+
+export type PoStatus = 'draft' | 'sent' | 'received' | 'cancelled';
+export const PO_STATUSES: PoStatus[] = ['draft', 'sent', 'received', 'cancelled'];
+export const PO_STATUS_LABEL: Record<PoStatus, string> = {
+  draft: 'Taslak',
+  sent: 'Tedarikçiye gönderildi',
+  received: 'Teslim alındı',
+  cancelled: 'İptal',
+};
+
+export interface PoItem {
+  productId: string | null;
+  sku: string;
+  brand: string;
+  model: string;
+  unit: string;
+  qty: number;
+  unitCost?: number | null;
+  costCurrency?: Currency;
+  note?: string;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  number: string;
+  supplierId: string | null;
+  supplier: Pick<Supplier, 'name' | 'contact' | 'phone' | 'email'>;
+  status: PoStatus;
+  quoteIds: string[];
+  quoteNumbers: string[];
+  items: PoItem[];
+  note: string;
+  showPrices: boolean;
+  createdBy: string | null;
+  createdByName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  sentAt: string | null;
+  receivedAt: string | null;
+}
+
+// ---------------- SERVİS / GARANTİ / BAKIM ----------------
+
+export type DeviceStatus = 'active' | 'replaced' | 'removed';
+export const DEVICE_STATUS_LABEL: Record<DeviceStatus, string> = {
+  active: 'Çalışıyor',
+  replaced: 'Değiştirildi',
+  removed: 'Söküldü',
+};
+
+export interface Device {
+  id: string;
+  customerId: string;
+  customerName?: string;
+  customerPhone?: string;
+  quoteId: string | null;
+  quoteNumber?: string | null;
+  productId: string | null;
+  group: CategoryGroup;
+  categoryLabel: string;
+  brand: string;
+  model: string;
+  sku: string;
+  serialNo: string;
+  location: string;
+  installedAt: string;
+  warrantyMonths: number;
+  warrantyUntil: string | null;
+  /** 0 = periyodik bakım yok */
+  maintenanceMonths: number;
+  lastMaintenanceAt: string | null;
+  nextMaintenanceAt: string | null;
+  status: DeviceStatus;
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+  version?: number;
+}
+
+export type ServiceKind = 'install' | 'maintenance' | 'fault' | 'other';
+export const SERVICE_KIND_LABEL: Record<ServiceKind, string> = {
+  install: 'Kurulum / Devreye Alma',
+  maintenance: 'Periyodik Bakım',
+  fault: 'Arıza Servisi',
+  other: 'Diğer',
+};
+export type ServiceResult = 'resolved' | 'pending' | 'parts';
+export const SERVICE_RESULT_LABEL: Record<ServiceResult, string> = {
+  resolved: 'Çözüldü',
+  pending: 'Takipte',
+  parts: 'Parça bekleniyor',
+};
+
+export interface ServicePart {
+  name: string;
+  qty: number;
+  serialNo?: string;
+}
+
+export interface ServiceRecord {
+  id: string;
+  number: string;
+  customerId: string;
+  customerName?: string;
+  deviceIds: string[];
+  kind: ServiceKind;
+  date: string;
+  technician: string;
+  complaint: string;
+  workDone: string;
+  parts: ServicePart[];
+  result: ServiceResult;
+  /** Garanti kapsamında mı */
+  underWarranty: boolean;
+  signedName: string;
+  /** PNG data URL – sadece tekil kayıt isteğinde döner */
+  signature?: string;
+  hasSignature?: boolean;
+  technicianSignature?: string;
+  createdBy?: string | null;
+  createdAt?: string;
+}
+
+export interface ServiceSettings {
+  /** Varsayılan garanti süresi (ay) – ana kategoriye göre */
+  warrantyMonths: Record<PdfTemplateKey, number>;
+  /** Varsayılan periyodik bakım aralığı (ay, 0 = yok) */
+  maintenanceMonths: Record<PdfTemplateKey, number>;
+  /** Bakım / garanti hatırlatmasının kaç gün önceden listeye düşeceği */
+  reminderDays: number;
+  /** Servis formunda müşteriye gösterilen alt not */
+  formFooter: string;
+}
+
+export interface DueItem {
+  device: Device;
+  kind: 'maintenance' | 'warranty';
+  date: string;
+  days: number;
+}
+
+// ---------------- CREDENTIAL KASASI ----------------
+
+export type VaultKind = 'nvr' | 'camera' | 'inverter' | 'cloud' | 'wifi' | 'router' | 'alarm' | 'email' | 'other';
+export const VAULT_KIND_LABEL: Record<VaultKind, string> = {
+  nvr: 'NVR / DVR',
+  camera: 'IP Kamera',
+  inverter: 'İnverter (cihaz)',
+  cloud: 'Bulut / Uygulama hesabı',
+  wifi: 'Wi-Fi',
+  router: 'Modem / Router',
+  alarm: 'Alarm paneli',
+  email: 'E-posta hesabı',
+  other: 'Diğer',
+};
+export const VAULT_KIND_ICON: Record<VaultKind, string> = {
+  nvr: 'HardDrive',
+  camera: 'Cctv',
+  inverter: 'Zap',
+  cloud: 'Wifi',
+  wifi: 'Wifi',
+  router: 'Router',
+  alarm: 'Siren',
+  email: 'Lock',
+  other: 'Lock',
+};
+
+/** Kasadaki kaydın açık (şifrelenmemiş) alanları */
+export interface VaultItem {
+  id: string;
+  customerId: string | null;
+  customerName?: string | null;
+  deviceId: string | null;
+  deviceLabel?: string | null;
+  kind: VaultKind;
+  title: string;
+  username: string;
+  url: string;
+  /** IP / seri no / P2P ID gibi gizli olmayan tanımlayıcı */
+  host: string;
+  createdByName?: string | null;
+  updatedAt: string;
+  createdAt?: string;
+  version: number;
+}
+
+/** Sunucuda AES-GCM ile şifreli saklanan alanlar */
+export interface VaultSecret {
+  password: string;
+  pin?: string;
+  notes?: string;
 }

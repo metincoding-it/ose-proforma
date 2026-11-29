@@ -7,6 +7,9 @@ import { catalogRoutes } from './catalog';
 import { quoteRoutes, customerRoutes } from './quotes';
 import { publicRoutes } from './public';
 import { reportRoutes, adminRoutes, proxyRoutes } from './admin';
+import { purchasingRoutes } from './purchasing';
+import { serviceRoutes } from './service';
+import { vaultRoutes } from './vault';
 
 const app = new Hono<AppEnv>().basePath('/api');
 
@@ -50,7 +53,7 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-app.get('/health', (c) => c.json({ ok: true, d1: !!c.env.DB, kv: !!c.env.OSE_DB, email: !!c.env.RESEND_API_KEY }));
+app.get('/health', (c) => c.json({ ok: true, d1: !!c.env.DB, kv: !!c.env.OSE_DB, email: !!c.env.RESEND_API_KEY, vault: !!c.env.VAULT_KEY }));
 
 app.route('/auth', authRoutes);
 app.route('/users', userRoutes);
@@ -60,6 +63,9 @@ app.route('/public', publicRoutes);
 app.route('/reports', reportRoutes);
 app.route('/admin', adminRoutes);
 app.route('/img-proxy', proxyRoutes);
+app.route('/purchasing', purchasingRoutes);
+app.route('/service', serviceRoutes);
+app.route('/vault', vaultRoutes);
 // Katalog en sona: kendi '*' kimlik doğrulama ara katmanı diğer (herkese açık) rotaları etkilemesin
 app.route('/', catalogRoutes);
 

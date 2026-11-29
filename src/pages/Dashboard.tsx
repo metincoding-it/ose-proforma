@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import {
+  Wrench,
   FileText,
   CheckCircle2,
   Hourglass,
@@ -16,7 +17,8 @@ import {
   DatabaseZap,
   Clock,
 } from 'lucide-react';
-import type { DashboardData, QuoteSummary } from '../../shared/types';
+import type { DashboardData, DueItem, QuoteSummary } from '../../shared/types';
+import { DueList } from './service/DueList';
 import { api, errMsg } from '../lib/api';
 import { useAuth, useData, useUi } from '../lib/store';
 import { fmtTry, fmtMoney, fmtRelative, fmtDate, daysUntil } from '../lib/format';
@@ -109,6 +111,14 @@ export default function Dashboard() {
   const [period, setPeriod] = useState<Period>('month');
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState('');
+  const [due, setDue] = useState<DueItem[]>([]);
+
+  useEffect(() => {
+    api
+      .get<{ items: DueItem[] }>('/service/due')
+      .then((r) => setDue(r.items))
+      .catch(() => setDue([]));
+  }, []);
 
   useEffect(() => {
     api
@@ -270,6 +280,19 @@ export default function Dashboard() {
               )}
             </div>
             <div className="space-y-5">
+              {due.length > 0 && (
+                <div className="card overflow-hidden border-amber-500/40">
+                  <div className="px-4 py-3.5 border-b border-line flex items-center justify-between">
+                    <span className="font-extrabold flex items-center gap-2">
+                      <Wrench className="w-5 h-5 text-amber-500" /> Bakım & Garanti
+                    </span>
+                    <Link to="/servis" className="text-sm font-bold text-primary">
+                      Tümü ({due.length})
+                    </Link>
+                  </div>
+                  <DueList items={due.slice(0, 5)} compact />
+                </div>
+              )}
               <div className="card overflow-hidden">
                 <div className="px-4 py-3.5 border-b border-line font-extrabold flex items-center gap-2">
                   <CalendarClock className="w-5 h-5 text-amber-500" /> Süresi Dolmak Üzere

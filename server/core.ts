@@ -7,6 +7,8 @@ export interface Env {
   DB: D1Database;
   OSE_DB: KVNamespace;
   RESEND_API_KEY?: string;
+  /** Credential kasası şifreleme anahtarı (Cloudflare secret). Kaybolursa kasadaki şifreler açılamaz. */
+  VAULT_KEY?: string;
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: User } };
@@ -26,7 +28,7 @@ export function randomToken(len = 32): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 503, message: string, code?: string): never {
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 429 | 500 | 503, message: string, code?: string): never {
   throw new HTTPException(status, { message: JSON.stringify({ error: message, code: code || String(status) }) });
 }
 
@@ -86,6 +88,24 @@ const MIGRATIONS: string[][] = [
     // Müşterisi elle yazılmış eski teklifleri telefon veya ad+firma eşleşmesiyle müşteri kartına bağla
     `UPDATE quotes SET customer_id = (SELECT c.id FROM customers c WHERE (COALESCE(c.phone,'') <> '' AND REPLACE(c.phone,' ','') = REPLACE(COALESCE(json_extract(quotes.customer,'$.phone'),''),' ','')) OR (c.name <> '' AND lower(c.name) = lower(COALESCE(json_extract(quotes.customer,'$.name'),'')) AND COALESCE(c.company,'') = COALESCE(json_extract(quotes.customer,'$.company'),'')) LIMIT 1) WHERE customer_id IS NULL`,
   ],
+  // v2.2 – Tedarikçiler & satın alma, cihaz/garanti/bakım takibi, servis formları, credential kasası
+  [
+    `CREATE TABLE IF NOT EXISTS suppliers (id TEXT PRIMARY KEY, name TEXT NOT NULL, contact TEXT, phone TEXT, email TEXT, notes TEXT, created_at TEXT, updated_at TEXT)`,
+    `ALTER TABLE products ADD COLUMN supplier_id TEXT`,
+    `CREATE INDEX IF NOT EXISTS idx_products_supplier ON products(supplier_id)`,
+    `CREATE TABLE IF NOT EXISTS purchase_orders (id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, supplier_id TEXT, supplier TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'draft', quote_ids TEXT NOT NULL DEFAULT '[]', quote_numbers TEXT NOT NULL DEFAULT '[]', items TEXT NOT NULL DEFAULT '[]', note TEXT, show_prices INTEGER NOT NULL DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, sent_at TEXT, received_at TEXT)`,
+    `CREATE INDEX IF NOT EXISTS idx_po_created ON purchase_orders(created_at)`,
+    `CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, quote_id TEXT, product_id TEXT, grp TEXT NOT NULL DEFAULT '', category_label TEXT, brand TEXT, model TEXT, sku TEXT, serial_no TEXT, serial_norm TEXT, location TEXT, installed_at TEXT NOT NULL, warranty_months INTEGER NOT NULL DEFAULT 0, warranty_until TEXT, maintenance_months INTEGER NOT NULL DEFAULT 0, last_maintenance_at TEXT, next_maintenance_at TEXT, status TEXT NOT NULL DEFAULT 'active', notes TEXT, created_by TEXT, created_at TEXT, updated_at TEXT, version INTEGER NOT NULL DEFAULT 1)`,
+    `CREATE INDEX IF NOT EXISTS idx_devices_customer ON devices(customer_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_devices_serial ON devices(serial_norm)`,
+    `CREATE INDEX IF NOT EXISTS idx_devices_next ON devices(next_maintenance_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_devices_warranty ON devices(warranty_until)`,
+    `CREATE TABLE IF NOT EXISTS service_records (id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, customer_id TEXT NOT NULL, device_ids TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL, date TEXT NOT NULL, technician TEXT, complaint TEXT, work_done TEXT, parts TEXT NOT NULL DEFAULT '[]', result TEXT NOT NULL DEFAULT 'resolved', under_warranty INTEGER NOT NULL DEFAULT 0, signed_name TEXT, signature TEXT, technician_signature TEXT, created_by TEXT, created_at TEXT NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_service_customer ON service_records(customer_id)`,
+    `CREATE TABLE IF NOT EXISTS vault_items (id TEXT PRIMARY KEY, customer_id TEXT, device_id TEXT, kind TEXT NOT NULL DEFAULT 'other', title TEXT NOT NULL, username TEXT, url TEXT, host TEXT, secret TEXT NOT NULL, iv TEXT NOT NULL, key_id TEXT NOT NULL DEFAULT 'v1', created_by TEXT, created_at TEXT, updated_at TEXT, version INTEGER NOT NULL DEFAULT 1)`,
+    `CREATE INDEX IF NOT EXISTS idx_vault_customer ON vault_items(customer_id)`,
+    `ALTER TABLE users ADD COLUMN vault_access INTEGER NOT NULL DEFAULT 0`,
+  ],
 ];
 
 let migrated = false;
@@ -119,7 +139,7 @@ export async function ensureSchema(env: Env) {
 
 export async function loadSettings(env: Env): Promise<AppSettings> {
   const { results } = await env.DB.prepare(
-    "SELECT key, value FROM settings WHERE key IN ('company','quote','banks','notify','ges','pdf')"
+    "SELECT key, value FROM settings WHERE key IN ('company','quote','banks','notify','ges','pdf','service')"
   ).all<{ key: string; value: string }>();
   const partial: Record<string, unknown> = {};
   for (const r of results) partial[r.key] = parseJson(r.value, null);

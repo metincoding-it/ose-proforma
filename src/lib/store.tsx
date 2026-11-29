@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
 import { api, setUnauthorizedHandler } from './api';
+import { clearOffline } from './offline';
 import type { AppSettings, Brochure, Category, Kit, Product, User } from '../../shared/types';
 import { mergeSettings } from '../../shared/catalog';
 
@@ -40,11 +41,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     refresh();
-    setUnauthorizedHandler(() => setUser(null));
+    setUnauthorizedHandler(() => {
+      setUser(null);
+      void clearOffline();
+    });
   }, [refresh]);
 
   const logout = useCallback(async () => {
     await api.post('/auth/logout').catch(() => null);
+    await clearOffline({ drafts: true });
     setUser(null);
   }, []);
 
@@ -106,6 +111,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     Promise.all([reloadCatalog(), reloadKits(), reloadSettings()])
       .catch(() => null)
       .finally(() => setReady(true));
+    // Çevrimdışı teklif için son kurları ve müşteri listesini cihazda hazır tut
+    api.get('/rates').catch(() => null);
+    api.get('/customers').catch(() => null);
   }, [reloadCatalog, reloadKits, reloadSettings]);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);

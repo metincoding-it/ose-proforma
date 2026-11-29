@@ -795,6 +795,14 @@ customerRoutes.put('/:id', async (c) => {
 customerRoutes.delete('/:id', async (c) => {
   requireAdmin(c);
   const id = c.req.param('id');
+  const linked = await c.env.DB.prepare(
+    'SELECT (SELECT COUNT(*) FROM devices WHERE customer_id = ?) AS d, (SELECT COUNT(*) FROM vault_items WHERE customer_id = ?) AS v, (SELECT COUNT(*) FROM service_records WHERE customer_id = ?) AS s'
+  )
+    .bind(id, id, id)
+    .first<{ d: number; v: number; s: number }>();
+  if (linked && (linked.d || linked.v || linked.s)) {
+    fail(409, `Bu müşteriye bağlı ${linked.d} cihaz, ${linked.s} servis kaydı ve ${linked.v} kasa kaydı var. Önce bunları silin veya taşıyın.`, 'HAS_LINKED');
+  }
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE quotes SET customer_id = NULL WHERE customer_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM customers WHERE id = ?').bind(id),

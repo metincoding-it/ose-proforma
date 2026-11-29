@@ -13,6 +13,7 @@ interface Form {
   role: Role;
   active: boolean;
   discountLimit: number | null;
+  vaultAccess: boolean;
   password: string;
 }
 
@@ -61,7 +62,7 @@ export default function UsersPage() {
         title="Kullanıcılar"
         subtitle="Yönetici: maliyet, kâr, ürün ve ayar yönetimi • Satış: sadece satış fiyatlarıyla teklif"
         actions={
-          <button className="btn-primary" onClick={() => setForm({ id: '', name: '', email: '', role: 'sales', active: true, discountLimit: null, password: genPass() })}>
+          <button className="btn-primary" onClick={() => setForm({ id: '', name: '', email: '', role: 'sales', active: true, discountLimit: null, vaultAccess: false, password: genPass() })}>
             <Plus className="w-4 h-4" /> Kullanıcı Ekle
           </button>
         }
@@ -81,11 +82,11 @@ export default function UsersPage() {
                   {!u.active && <span className="chip bg-rose-500/15 text-rose-500">Pasif</span>}
                 </div>
                 <div className="text-xs text-muted truncate">
-                  {u.email} • {u.role === 'admin' ? 'Yönetici' : `Satış${u.discountLimit != null ? ` (iskonto limiti %${u.discountLimit})` : ''}`}
+                  {u.email} • {u.role === 'admin' ? 'Yönetici' : `Satış${u.discountLimit != null ? ` (iskonto limiti %${u.discountLimit})` : ''}${u.vaultAccess ? ' • kasa erişimi' : ''}`}
                 </div>
               </div>
               <div className="hidden sm:block text-xs text-muted text-right">{u.lastLoginAt ? `Son giriş ${fmtRelative(u.lastLoginAt)}` : 'Hiç giriş yapmadı'}</div>
-              <button className="btn-icon" onClick={() => setForm({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active, discountLimit: u.discountLimit, password: '' })}>
+              <button className="btn-icon" onClick={() => setForm({ id: u.id, name: u.name, email: u.email, role: u.role, active: u.active, discountLimit: u.discountLimit, vaultAccess: !!u.vaultAccess, password: '' })}>
                 <PencilLine className="w-4 h-4" />
               </button>
             </div>
@@ -125,6 +126,14 @@ export default function UsersPage() {
               <Field label="Kişisel iskonto limiti" hint={`Boş bırakılırsa genel limit (%${settings.quote.salesDiscountLimit ?? '∞'}) geçerli olur`}>
                 <NumberInput value={form.discountLimit} onChange={(v) => setForm({ ...form, discountLimit: v })} suffix="%" placeholder="Genel limit" />
               </Field>
+            )}
+            {form.role === 'sales' && (
+              <Toggle
+                checked={form.vaultAccess}
+                onChange={(v) => setForm({ ...form, vaultAccess: v })}
+                label="Credential kasasına erişebilir"
+                hint="Müşteri cihaz şifrelerini (NVR, inverter bulut hesabı vb.) görebilir. Yöneticiler her zaman erişir."
+              />
             )}
             <Field label={form.id ? 'Yeni şifre (değiştirmek için)' : 'Geçici şifre'} hint={form.id ? 'Boş bırakırsanız değişmez' : 'Kullanıcıyla paylaşın; ilk girişte değiştirmesi önerilir'}>
               <div className="flex gap-2">

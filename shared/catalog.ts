@@ -299,6 +299,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notify: { email: '', fromEmail: 'OSE Proforma <onboarding@resend.dev>', onApprove: true, onRevision: true, onView: false },
   ges: { specificYield: 1450, dcAcMax: 1.3 },
   pdf: {} as AppSettings['pdf'],
+  service: {
+    warrantyMonths: { genel: 24, zayif: 24, solar: 60, elektronik: 24 },
+    maintenanceMonths: { genel: 0, zayif: 12, solar: 6, elektronik: 0 },
+    reminderDays: 30,
+    formFooter: 'Yukarıda belirtilen işlemlerin yapıldığını ve cihazların çalışır durumda teslim edildiğini kabul ederim.',
+  },
 };
 
 const tpl = (p: Partial<PdfTemplate>): PdfTemplate => ({
@@ -394,5 +400,11 @@ export function mergeSettings(partial: Partial<AppSettings> | null | undefined):
     notify: { ...DEFAULT_SETTINGS.notify, ...(p.notify || {}) },
     ges: { ...DEFAULT_SETTINGS.ges, ...(p.ges || {}) },
     pdf,
+    service: {
+      ...DEFAULT_SETTINGS.service,
+      ...(p.service || {}),
+      warrantyMonths: { ...DEFAULT_SETTINGS.service.warrantyMonths, ...(p.service?.warrantyMonths || {}) },
+      maintenanceMonths: { ...DEFAULT_SETTINGS.service.maintenanceMonths, ...(p.service?.maintenanceMonths || {}) },
+    },
   };
 }

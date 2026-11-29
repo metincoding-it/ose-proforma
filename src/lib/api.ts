@@ -8,6 +8,8 @@ export class ApiError extends Error {
   }
 }
 
+import { cacheGet, cacheSet, isCacheable } from './offline';
+
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
@@ -38,8 +40,31 @@ async function request<T>(method: string, url: string, body?: unknown, init?: Re
   return data as T;
 }
 
+/** Son yanıt cihaz önbelleğinden mi geldi (çevrimdışı) */
+export let lastFromCache = 0;
+
+async function cachedGet<T>(url: string): Promise<T> {
+  if (!isCacheable(url)) return request<T>('GET', url);
+  try {
+    const data = await request<T>('GET', url);
+    void cacheSet(url, data);
+    return data;
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'NETWORK') {
+      const hit = await cacheGet<T>(url);
+      if (hit) {
+        lastFromCache = hit.at;
+        return hit.data;
+      }
+    }
+    throw e;
+  }
+}
+
+export const isNetworkError = (e: unknown) => e instanceof ApiError && e.code === 'NETWORK';
+
 export const api = {
-  get: <T>(url: string) => request<T>('GET', url),
+  get: <T>(url: string) => cachedGet<T>(url),
   post: <T>(url: string, body?: unknown) => request<T>('POST', url, body ?? {}),
   put: <T>(url: string, body?: unknown) => request<T>('PUT', url, body ?? {}),
   del: <T>(url: string) => request<T>('DELETE', url),

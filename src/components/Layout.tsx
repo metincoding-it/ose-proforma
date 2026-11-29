@@ -17,6 +17,9 @@ import {
   KeyRound,
   MoreHorizontal,
   X,
+  Wrench,
+  KeyRound as Vault,
+  Truck,
 } from 'lucide-react';
 import { useAuth, useData, useTheme, useUi } from '../lib/store';
 import type { ThemePref } from '../lib/store';
@@ -24,6 +27,8 @@ import { Modal, Field, DynIcon } from './ui';
 import type { CategoryGroup } from '../../shared/types';
 import { GROUP_ICON, GROUP_LABEL, MAIN_GROUPS } from '../../shared/types';
 import { api, errMsg } from '../lib/api';
+import { OfflineBanner, PrepareOfflineButton, useDraftSync } from './OfflineStatus';
+import { listDrafts } from '../lib/offline';
 
 const NAV = [
   { to: '/', label: 'Panel', icon: LayoutDashboard, end: true },
@@ -31,8 +36,11 @@ const NAV = [
   { to: '/musteriler', label: 'Müşteriler', icon: Users },
   { to: '/urunler', label: 'Ürünler', icon: Package },
   { to: '/paketler', label: 'Hazır Paketler', icon: Layers },
+  { to: '/servis', label: 'Servis & Bakım', icon: Wrench },
 ];
+const VAULT_NAV = { to: '/kasa', label: 'Kasa', icon: Vault };
 const ADMIN_NAV = [
+  { to: '/satin-alma', label: 'Satın Alma', icon: Truck },
   { to: '/ayarlar', label: 'Ayarlar', icon: Settings },
   { to: '/kullanicilar', label: 'Kullanıcılar', icon: UserCog },
   { to: '/islem-kaydi', label: 'İşlem Kaydı', icon: History },
@@ -123,8 +131,24 @@ function Brand({ onClick }: { onClick?: () => void }) {
 }
 
 export default function Layout() {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout: doLogout, isAdmin } = useAuth();
+  const { confirm } = useUi();
   const navigate = useNavigate();
+  useDraftSync();
+  const logout = async () => {
+    const pending = await listDrafts();
+    if (
+      pending.length &&
+      !(await confirm({
+        title: 'Gönderilmemiş taslaklar var',
+        message: `Cihazda sunucuya gönderilmemiş ${pending.length} çevrimdışı teklif taslağı var. Çıkış yaparsanız bu taslaklar silinir.`,
+        danger: true,
+        confirmText: 'Yine de çık',
+      }))
+    )
+      return;
+    await doLogout();
+  };
   const location = useLocation();
   const [pwOpen, setPwOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -133,7 +157,8 @@ export default function Layout() {
     setNewOpen(false);
     navigate(g ? `/teklifler/yeni?tur=${g}` : '/teklifler/yeni');
   };
-  const items = isAdmin ? [...NAV, ...ADMIN_NAV] : NAV;
+  const mainNav = user?.vaultAccess ? [...NAV, VAULT_NAV] : NAV;
+  const items = isAdmin ? [...mainNav, ...ADMIN_NAV] : mainNav;
   const isEditor = /^\/teklifler\/[^/]+$/.test(location.pathname);
 
   const linkCls = ({ isActive }: { isActive: boolean }) =>
@@ -154,8 +179,8 @@ export default function Layout() {
           </button>
         </div>
         <nav className="px-3 space-y-1 flex-1 overflow-y-auto">
-          {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} className={linkCls}>
+          {mainNav.map((n) => (
+            <NavLink key={n.to} to={n.to} end={'end' in n ? Boolean(n.end) : undefined} className={linkCls}>
               <n.icon className="w-5 h-5" /> {n.label}
             </NavLink>
           ))}
@@ -171,6 +196,7 @@ export default function Layout() {
           )}
         </nav>
         <div className="p-3 border-t border-line space-y-3">
+          <PrepareOfflineButton className="btn-ghost btn-sm w-full justify-start text-muted" />
           <ThemeSwitch compact />
           <div className="flex items-center gap-3 px-1">
             <div className="w-9 h-9 rounded-full bg-primary/15 text-primary font-black flex items-center justify-center shrink-0">
@@ -201,6 +227,7 @@ export default function Layout() {
           </div>
         </header>
 
+        <OfflineBanner />
         <main className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 lg:py-8 ${isEditor ? 'max-w-[1400px]' : 'max-w-7xl'} pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-10`}>
           <Outlet />
         </main>
@@ -289,6 +316,7 @@ export default function Layout() {
               ))}
             </nav>
             <div className="space-y-3 pt-4 mt-3 border-t border-line">
+              <PrepareOfflineButton />
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-semibold text-muted">Tema</span>
                 <ThemeSwitch />

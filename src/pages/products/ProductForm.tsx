@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSuppliers } from '../../lib/suppliers';
 import type { Category, CategoryGroup, Currency, PricingMode, Product } from '../../../shared/types';
 import { CURRENCIES, CURRENCY_SYMBOL, GROUP_LABEL, MAIN_GROUPS, VAT_RATES } from '../../../shared/types';
 import { UNIT_OPTIONS } from '../../../shared/catalog';
@@ -74,6 +75,7 @@ export default function ProductForm({
   const { settings } = useData();
   const { toast } = useUi();
   const [p, setP] = useState<Product>(initial || emptyProduct(categories[0]?.id || ''));
+  const { suppliers } = useSuppliers();
   const [busy, setBusy] = useState(false);
   const [rates, setRates] = useState<Record<Currency, number>>({ TRY: 1, USD: 0, EUR: 0 });
   const [entry, setEntryState] = useState<PriceEntry>(readEntry);
@@ -169,6 +171,16 @@ export default function ProductForm({
           </Field>
           <Field label="Model / ürün adı">
             <input className="input" value={p.name} onChange={(e) => set('name', e.target.value)} placeholder="Örn: SUN-10K-SG04LP3 Hibrit" />
+          </Field>
+          <Field label="Tedarikçi" hint="Satın alma listesi bu tedarikçiye göre gruplanır">
+            <select className="input" value={p.supplierId || ''} onChange={(e) => set('supplierId', e.target.value || null)}>
+              <option value="">— Atanmamış —</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
           </Field>
         </div>
 

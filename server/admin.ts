@@ -171,7 +171,25 @@ adminRoutes.get('/audit', async (c) => {
   return c.json({ items: results });
 });
 
-const BACKUP_TABLES = ['settings', 'categories', 'products', 'customers', 'kits', 'brochures', 'counters', 'users', 'quotes', 'quote_events', 'audit_log'] as const;
+// vault_items şifreli yedeklenir; geri yüklemede aynı VAULT_KEY gerekir
+const BACKUP_TABLES = [
+  'settings',
+  'categories',
+  'suppliers',
+  'products',
+  'customers',
+  'kits',
+  'brochures',
+  'counters',
+  'users',
+  'quotes',
+  'quote_events',
+  'purchase_orders',
+  'devices',
+  'service_records',
+  'vault_items',
+  'audit_log',
+] as const;
 
 adminRoutes.get('/backup', async (c) => {
   const res = await c.env.DB.batch(BACKUP_TABLES.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}`)));
