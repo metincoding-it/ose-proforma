@@ -200,7 +200,7 @@ export default function Layout() {
           <ThemeSwitch compact />
           <div className="flex items-center gap-3 px-1">
             <div className="w-9 h-9 rounded-full bg-primary/15 text-primary font-black flex items-center justify-center shrink-0">
-              {user?.name?.[0]?.toUpperCase()}
+              {user?.name?.[0]?.toLocaleUpperCase('tr')}
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-sm font-bold truncate">{user?.name}</div>
@@ -289,7 +289,7 @@ export default function Layout() {
           <div className="absolute inset-x-0 bottom-0 max-h-[88dvh] bg-surface border-t border-line rounded-t-3xl p-4 pt-2.5 flex flex-col animate-in safe-bottom">
             <div className="mx-auto w-10 h-1.5 rounded-full bg-line mb-3" />
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-11 h-11 rounded-full bg-primary/15 text-primary font-black flex items-center justify-center shrink-0">{user?.name?.[0]?.toUpperCase()}</div>
+              <div className="w-11 h-11 rounded-full bg-primary/15 text-primary font-black flex items-center justify-center shrink-0">{user?.name?.[0]?.toLocaleUpperCase('tr')}</div>
               <div className="min-w-0 flex-1">
                 <div className="font-extrabold truncate">{user?.name}</div>
                 <div className="text-xs text-muted">{isAdmin ? 'Yönetici' : 'Satış Personeli'}</div>

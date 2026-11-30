@@ -324,7 +324,7 @@ export async function buildQuotePdf(input: PdfInput): Promise<Blob> {
     if (l.type === 'section') {
       body.push([
         {
-          content: l.title.toUpperCase(),
+          content: l.title.toLocaleUpperCase('tr'),
           colSpan: cols.length,
           styles: { halign: 'left', fillColor: accentSoft, textColor: accentDark, font: 'Inter', fontStyle: 'bold', fontSize: 8, cellPadding: { top: 2.2, bottom: 2.2, left: 3, right: 3 } },
         } as CellDef,
@@ -551,7 +551,7 @@ export async function buildQuotePdf(input: PdfInput): Promise<Blob> {
   const heading = (t: string) => {
     ensure(14);
     font('bold', 9, accentDark);
-    doc.text(t.toUpperCase(), M, y, { charSpace: 0.5 });
+    doc.text(t.toLocaleUpperCase('tr'), M, y, { charSpace: 0.5 });
     doc.setDrawColor(...accent);
     doc.setLineWidth(0.5);
     doc.line(M, y + 1.6, M + 12, y + 1.6);
