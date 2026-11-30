@@ -46,7 +46,7 @@ export function CustomerFields({ value, onChange, showNotes = true }: { value: C
         <Field label="E-posta">
           <input className="input" type="email" value={v.email} onChange={(e) => set('email', e.target.value)} />
         </Field>
-        <Field label="İl / İlçe">
+        <Field label="Konum">
           <input className="input" value={v.city} onChange={(e) => set('city', e.target.value)} />
         </Field>
         <Field label="Adres" className="sm:col-span-2">
