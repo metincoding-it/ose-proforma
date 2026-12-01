@@ -51,7 +51,7 @@ import PlanEditor from '../../components/PlanEditor';
 import { CustomerFields, emptyCustomer } from '../customers/CustomerForm';
 import ProductPicker from './ProductPicker';
 import GesWizard from './GesWizard';
-import { customLine, emptyQuote, sectionLine, termsFromTemplate, termsUntouched, templateHeader } from './quoteUtils';
+import { customLine, emptyQuote, lineFromProduct, sectionLine, termsFromTemplate, termsUntouched, templateHeader } from './quoteUtils';
 import InstallModal from '../service/InstallModal';
 
 interface Revision {
@@ -476,7 +476,7 @@ export default function QuoteEditor() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { isAdmin, user } = useAuth();
-  const { settings, brochures, ready, reloadKits, productMap, categoryMap } = useData();
+  const { settings, brochures, ready, reloadKits, productMap, categoryMap, kits } = useData();
   const { toast, confirm } = useUi();
 
   const [q, setQ] = useState<Quote | null>(null);
@@ -520,7 +520,7 @@ export default function QuoteEditor() {
 
   // Yükleme
   useEffect(() => {
-    const loadKey = isNew && params.get('taslak') ? `yeni:${params.get('taslak')}` : id;
+    const loadKey = isNew && params.get('taslak') ? `yeni:${params.get('taslak')}` : isNew && params.get('paket') ? `paket:${params.get('paket')}` : id;
     if (!ready || loadedFor.current === loadKey || (loadKey.startsWith('yeni:') && loadKey === `yeni:${localDraftRef.current}`)) return;
     loadedFor.current = loadKey;
     setError('');
@@ -551,11 +551,23 @@ export default function QuoteEditor() {
     }
     if (isNew) {
       const tur = params.get('tur') as CategoryGroup | null;
-      const draft = emptyQuote(settings, brochures, tur && (MAIN_GROUPS as string[]).includes(tur) ? tur : '');
+      // Hazır paketten açıldıysa (?paket=ID) paket kalemleriyle başla
+      const kit = params.get('paket') ? kits.find((k) => k.id === params.get('paket')) : undefined;
+      const kitProducts = kit ? kit.items.map((it) => ({ p: productMap.get(it.productId), qty: it.qty })).filter((x) => !!x.p) : [];
+      const kitGroup = dominantGroup(kitProducts.map((x) => categoryMap.get(x.p!.categoryId)?.group || ''));
+      const group = tur && (MAIN_GROUPS as string[]).includes(tur) ? tur : kitGroup;
+      const draft = emptyQuote(settings, brochures, group);
+      if (kit) {
+        draft.title = kit.name;
+        draft.lines = [sectionLine(kit.name), ...kitProducts.map((x) => lineFromProduct(x.p!, categoryMap.get(x.p!.categoryId), x.qty))];
+        if (kitProducts.length < kit.items.length) toast(`Paketteki ${kit.items.length - kitProducts.length} ürün artık katalogda yok, teklife eklenmedi.`, 'info');
+      } else if (params.get('paket')) {
+        toast('Hazır paket bulunamadı (silinmiş olabilir). Boş teklif açıldı.', 'info');
+      }
       setQ(draft);
       setEvents([]);
       setRevisions([]);
-      setDirty(false);
+      setDirty(!!kit);
       fetchRates();
       const cid = params.get('musteri');
       if (cid) {

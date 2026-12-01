@@ -32,7 +32,7 @@ export function emptyQuote(settings: AppSettings, brochures: Brochure[], group: 
     revision: 1,
     status: 'draft',
     customerId: null,
-    customer: { kind: 'company', name: '', company: '', phone: '', email: '', address: '', city: '', taxOffice: '', taxNo: '' },
+    customer: { kind: 'person', name: '', company: '', phone: '', email: '', address: '', city: '', taxOffice: '', taxNo: '' },
     title: '',
     currency: s.defaultCurrency,
     rates: { TRY: 1, USD: 0, EUR: 0 },

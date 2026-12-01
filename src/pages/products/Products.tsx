@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { Plus, Search, PencilLine, Trash2, FileSpreadsheet, Settings2, Percent, AlertTriangle, Package, Copy, Truck } from 'lucide-react';
+import { Plus, Search, PencilLine, Trash2, FileSpreadsheet, Settings2, Percent, AlertTriangle, Package, Copy, Truck, ListFilter } from 'lucide-react';
 import { useSuppliers } from '../../lib/suppliers';
-import type { Category, CategoryGroup, Product } from '../../../shared/types';
-import { GROUP_LABEL, MAIN_GROUPS } from '../../../shared/types';
+import type { Category, CategoryGroup, Currency, Product, Rates } from '../../../shared/types';
+import { CURRENCIES, GROUP_LABEL, MAIN_GROUPS } from '../../../shared/types';
+import { convert } from '../../../shared/calc';
+import { ActiveFilters, FilterRow, Pills, Popover, SortHeader, SortSelect, sortList, usePersisted, type SortState } from '../../components/listTools';
 import { productSummary, productTitle } from '../../../shared/catalog';
 import { api, errMsg } from '../../lib/api';
 import { useAuth, useData, useUi } from '../../lib/store';
@@ -12,6 +14,19 @@ import { PageHeader, Thumb, DynIcon, Empty, Modal, Field, NumberInput, Segmented
 import ProductForm from './ProductForm';
 import CategoryForm from './CategoryForm';
 import ImportExport from './ImportExport';
+
+type SortKey = 'default' | 'name' | 'brand' | 'category' | 'sale' | 'cost' | 'margin' | 'updated';
+interface Filters {
+  status: '' | 'active' | 'passive';
+  brand: string;
+  currency: '' | Currency;
+  supplier: string; // '' | '__none' | id
+  missing: '' | 'cost' | 'photo' | 'sku';
+}
+const EMPTY: Filters = { status: '', brand: '', currency: '', supplier: '', missing: '' };
+
+const marginOf = (p: Product) =>
+  p.costPrice && p.costCurrency === p.saleCurrency && p.salePrice ? ((p.salePrice - p.costPrice) / p.salePrice) * 100 : p.pricingMode === 'margin' && p.marginPct != null ? (p.marginPct / (100 + p.marginPct)) * 100 : null;
 
 export default function Products() {
   const { isAdmin } = useAuth();
@@ -31,6 +46,18 @@ export default function Products() {
   const [assign, setAssign] = useState<string | null>(null);
   const { suppliers, reload: reloadSuppliers } = useSuppliers(isAdmin);
   const [pct, setPct] = useState(5);
+  const [sort, setSort] = usePersisted<SortState<SortKey>>('ose.products.sort', { key: 'default', dir: 'asc' });
+  const [f, setF] = usePersisted<Filters>('ose.products.filters', EMPTY, true);
+  const [rates, setRates] = useState<Rates | null>(null);
+  const needsRates = sort.key === 'sale' || sort.key === 'cost';
+  useEffect(() => {
+    if (!needsRates || rates) return;
+    api
+      .get<{ rates: Rates }>('/rates')
+      .then((r) => setRates(r.rates))
+      .catch(() => null);
+  }, [needsRates, rates]);
+  const brands = useMemo(() => [...new Set(products.map((p) => p.brand.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'tr')), [products]);
   const [target, setTarget] = useState<'sale' | 'cost' | 'both'>('sale');
 
   const staleBefore = Date.now() - settings.quote.stalePriceDays * 864e5;
@@ -52,14 +79,68 @@ export default function Products() {
 
   const list = useMemo(() => {
     const s = q.trim().toLocaleLowerCase('tr');
-    return products.filter((p) => {
+    const out = products.filter((p) => {
       if (staleOnly && !isStale(p)) return false;
       if (grp !== 'all' && (categoryMap.get(p.categoryId)?.group || '') !== grp) return false;
+      if (f.status === 'active' && !p.active) return false;
+      if (f.status === 'passive' && p.active) return false;
+      if (f.brand && p.brand.trim() !== f.brand) return false;
+      if (f.currency && p.saleCurrency !== f.currency) return false;
+      if (f.supplier === '__none' && p.supplierId) return false;
+      if (f.supplier && f.supplier !== '__none' && p.supplierId !== f.supplier) return false;
+      if (f.missing === 'cost' && p.costPrice != null && p.costPrice > 0) return false;
+      if (f.missing === 'photo' && p.photo) return false;
+      if (f.missing === 'sku' && p.sku) return false;
       if (!s && cat !== 'all' && p.categoryId !== cat) return false;
       if (!s) return true;
       return `${p.sku} ${p.brand} ${p.name} ${p.description} ${Object.values(p.specs).join(' ')}`.toLocaleLowerCase('tr').includes(s);
     });
-  }, [products, q, cat, grp, staleOnly, categoryMap]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (sort.key === 'default') return sort.dir === 'asc' ? out : [...out].reverse();
+    const toTry = (v: number | null | undefined, c?: Currency) => (v == null ? null : rates ? convert(v, c || 'USD', 'TRY', rates) : c === 'TRY' ? v : null);
+    const get = (p: Product): unknown => {
+      switch (sort.key) {
+        case 'name':
+          return productTitle(p);
+        case 'brand':
+          return `${p.brand} ${p.name}`;
+        case 'category':
+          return categoryMap.get(p.categoryId)?.label || '';
+        case 'sale':
+          return toTry(p.salePrice, p.saleCurrency) ?? p.salePrice;
+        case 'cost':
+          return p.costPrice == null ? null : (toTry(p.costPrice, p.costCurrency) ?? p.costPrice);
+        case 'margin':
+          return marginOf(p);
+        case 'updated':
+          return p.priceUpdatedAt || '';
+      }
+    };
+    return sortList(out, get, sort.dir);
+  }, [products, q, cat, grp, staleOnly, categoryMap, f, sort, rates]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sortOptions: { key: SortKey; label: string; dir: 'asc' | 'desc' }[] = [
+    { key: 'default', label: 'Varsayılan sıra', dir: 'asc' },
+    { key: 'name', label: 'Ürün adı', dir: 'asc' },
+    { key: 'brand', label: 'Marka', dir: 'asc' },
+    { key: 'category', label: 'Kategori', dir: 'asc' },
+    { key: 'sale', label: 'Satış fiyatı', dir: 'desc' },
+    ...(isAdmin
+      ? ([
+          { key: 'cost', label: 'Alış fiyatı', dir: 'desc' },
+          { key: 'margin', label: 'Marj', dir: 'desc' },
+        ] as const)
+      : []),
+    { key: 'updated', label: 'Fiyat güncelleme', dir: 'desc' },
+  ];
+
+  const supplierName = (id: string) => (id === '__none' ? 'Tedarikçisiz' : suppliers.find((x) => x.id === id)?.name || 'Tedarikçi');
+  const chips = [
+    f.status && { key: 'st', label: f.status === 'active' ? 'Aktif' : 'Pasif', onRemove: () => setF({ ...f, status: '' }) },
+    f.brand && { key: 'br', label: `Marka: ${f.brand}`, onRemove: () => setF({ ...f, brand: '' }) },
+    f.currency && { key: 'cur', label: `Para birimi: ${f.currency}`, onRemove: () => setF({ ...f, currency: '' }) },
+    f.supplier && { key: 'sup', label: supplierName(f.supplier), onRemove: () => setF({ ...f, supplier: '' }) },
+    f.missing && { key: 'mis', label: { cost: 'Alış fiyatı yok', photo: 'Fotoğrafı yok', sku: 'Stok kodu yok' }[f.missing], onRemove: () => setF({ ...f, missing: '' }) },
+  ].filter(Boolean) as { key: string; label: ReactNode; onRemove: () => void }[];
 
   const setFilter = (next: { grup?: string; kategori?: string }) => {
     const o: Record<string, string> = {};
@@ -214,6 +295,76 @@ export default function Products() {
               </button>
             )}
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Popover label="Filtrele" icon={ListFilter} badge={chips.length} active={chips.length > 0} align="left" width="sm:w-[360px]">
+              {(close) => (
+                <div className="space-y-4">
+                  <FilterRow label="Durum">
+                    <Pills
+                      value={f.status}
+                      onChange={(status) => setF({ ...f, status })}
+                      options={[
+                        { value: '', label: 'Hepsi' },
+                        { value: 'active', label: 'Aktif' },
+                        { value: 'passive', label: 'Pasif' },
+                      ]}
+                    />
+                  </FilterRow>
+                  {brands.length > 0 && (
+                    <FilterRow label="Marka">
+                      <select className="input-sm" value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
+                        <option value="">Tüm markalar</option>
+                        {brands.map((b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ))}
+                      </select>
+                    </FilterRow>
+                  )}
+                  <FilterRow label="Satış para birimi">
+                    <Pills value={f.currency} onChange={(currency) => setF({ ...f, currency })} options={[{ value: '' as const, label: 'Hepsi' }, ...CURRENCIES.map((c) => ({ value: c, label: c }))]} />
+                  </FilterRow>
+                  {isAdmin && (
+                    <FilterRow label="Tedarikçi">
+                      <select className="input-sm" value={f.supplier} onChange={(e) => setF({ ...f, supplier: e.target.value })}>
+                        <option value="">Hepsi</option>
+                        <option value="__none">Tedarikçi atanmamış</option>
+                        {suppliers.map((x) => (
+                          <option key={x.id} value={x.id}>
+                            {x.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FilterRow>
+                  )}
+                  <FilterRow label="Eksik bilgi">
+                    <Pills
+                      value={f.missing}
+                      onChange={(missing) => setF({ ...f, missing })}
+                      options={[
+                        { value: '' as const, label: 'Hepsi' },
+                        ...(isAdmin ? [{ value: 'cost' as const, label: 'Alış fiyatı yok' }] : []),
+                        { value: 'photo' as const, label: 'Fotoğrafı yok' },
+                        { value: 'sku' as const, label: 'Stok kodu yok' },
+                      ]}
+                    />
+                  </FilterRow>
+                  <div className="flex gap-2 pt-1">
+                    <button className="btn-secondary btn-sm flex-1" onClick={() => setF(EMPTY)}>
+                      Temizle
+                    </button>
+                    <button className="btn-primary btn-sm flex-1" onClick={close}>
+                      {list.length} sonucu göster
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Popover>
+            <SortSelect sort={sort} onSort={setSort} options={sortOptions} />
+            <span className="ml-auto text-xs text-muted tabular-nums">{list.length} ürün</span>
+          </div>
+          <ActiveFilters items={chips} onClear={() => setF(EMPTY)} />
           {staleOnly && (
             <div className="card p-3 text-sm flex items-center gap-2 border-amber-500/40">
               <AlertTriangle className="w-4 h-4 text-amber-500" /> {settings.quote.stalePriceDays} günden uzun süredir fiyatı güncellenmeyen ürünler gösteriliyor.
@@ -241,9 +392,13 @@ export default function Products() {
             <Empty
               icon={Package}
               title={products.length ? 'Ürün bulunamadı' : 'Henüz ürün yok'}
-              text={products.length ? 'Arama veya kategori filtresini değiştirin.' : 'Ürünleri tek tek ekleyebilir veya Excel ile toplu yükleyebilirsiniz.'}
+              text={products.length ? 'Arama, kategori veya filtreleri değiştirin.' : 'Ürünleri tek tek ekleyebilir veya Excel ile toplu yükleyebilirsiniz.'}
               action={
-                isAdmin && !products.length ? (
+                chips.length ? (
+                  <button className="btn-secondary" onClick={() => setF(EMPTY)}>
+                    Filtreleri temizle
+                  </button>
+                ) : isAdmin && !products.length ? (
                   <div className="flex gap-2">
                     <button className="btn-primary" onClick={openNew}>
                       <Plus className="w-4 h-4" /> Ürün Ekle
@@ -261,10 +416,18 @@ export default function Products() {
                 <div className="hidden md:grid grid-cols-[28px_52px_minmax(0,1fr)_120px_130px_100px_100px] gap-3 px-4 py-2.5 border-b border-line table-head items-center">
                   <input type="checkbox" checked={list.length > 0 && list.every((p) => selected.has(p.id))} onChange={(e) => setSelected(e.target.checked ? new Set(list.map((p) => p.id)) : new Set())} />
                   <span />
-                  <span>Ürün</span>
-                  <span className="text-right">Alış</span>
-                  <span className="text-right">Satış</span>
-                  <span className="text-right">Marj</span>
+                  <SortHeader k="name" sort={sort} onSort={setSort}>
+                    Ürün
+                  </SortHeader>
+                  <SortHeader k="cost" sort={sort} onSort={setSort} align="right" defaultDir="desc">
+                    Alış
+                  </SortHeader>
+                  <SortHeader k="sale" sort={sort} onSort={setSort} align="right" defaultDir="desc">
+                    Satış
+                  </SortHeader>
+                  <SortHeader k="margin" sort={sort} onSort={setSort} align="right" defaultDir="desc">
+                    Marj
+                  </SortHeader>
                   <span />
                 </div>
               )}
@@ -272,12 +435,11 @@ export default function Products() {
                 {list.map((p) => {
                   const c = categoryMap.get(p.categoryId);
                   const stale = isStale(p);
-                  const marginPct =
-                    p.costPrice && p.costCurrency === p.saleCurrency && p.salePrice ? ((p.salePrice - p.costPrice) / p.salePrice) * 100 : p.pricingMode === 'margin' && p.marginPct != null ? (p.marginPct / (100 + p.marginPct)) * 100 : null;
+                  const marginPct = marginOf(p);
                   return (
                     <div
                       key={p.id}
-                      className={`grid ${isAdmin ? 'grid-cols-[28px_52px_minmax(0,1fr)_auto] md:grid-cols-[28px_52px_minmax(0,1fr)_120px_130px_100px_100px]' : 'grid-cols-[52px_minmax(0,1fr)_auto]'} gap-3 px-4 py-3 items-center hover:bg-surface-2/60 ${!p.active ? 'opacity-50' : ''}`}
+                      className={`grid ${isAdmin ? 'grid-cols-[28px_52px_minmax(0,1fr)_auto] md:grid-cols-[28px_52px_minmax(0,1fr)_120px_130px_100px_100px]' : 'grid-cols-[52px_minmax(0,1fr)_auto]'} gap-3 px-4 py-2 items-center hover:bg-surface-2/60 ${!p.active ? 'opacity-50' : ''}`}
                     >
                       {isAdmin && <input type="checkbox" className="w-5 h-5 md:w-4 md:h-4" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />}
                       <Thumb src={p.photo} icon={c?.icon} className="w-12 h-12" />

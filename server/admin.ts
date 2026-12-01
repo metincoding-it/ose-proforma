@@ -162,13 +162,63 @@ adminRoutes.use('*', async (c, next) => {
 
 adminRoutes.get('/audit', async (c) => {
   const limit = Math.min(500, Math.max(10, num(c.req.query('limit'), 200)));
-  const entity = c.req.query('entity');
-  const { results } = await c.env.DB.prepare(
-    `SELECT id, user_name AS userName, action, entity, entity_id AS entityId, detail, created_at AS createdAt FROM audit_log ${entity ? 'WHERE entity = ?' : ''} ORDER BY id DESC LIMIT ?`
-  )
-    .bind(...(entity ? [entity, limit] : [limit]))
-    .all();
-  return c.json({ items: results });
+  const where: string[] = [];
+  const binds: unknown[] = [];
+  const entity = str(c.req.query('entity'), 40);
+  if (entity) {
+    // Birden fazla tür virgülle verilebilir (ör. "vault,device")
+    const list = entity.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 10);
+    where.push(`entity IN (${list.map(() => '?').join(',')})`);
+    binds.push(...list);
+  }
+  const action = str(c.req.query('action'), 60);
+  if (action) {
+    if (action.endsWith('.*')) {
+      where.push('action LIKE ?');
+      binds.push(action.slice(0, -1) + '%');
+    } else {
+      where.push('action = ?');
+      binds.push(action);
+    }
+  }
+  const verb = str(c.req.query('verb'), 20);
+  if (verb) {
+    where.push('action LIKE ?');
+    binds.push(`%.${verb}`);
+  }
+  const userName = str(c.req.query('user'), 120);
+  if (userName) {
+    where.push('user_name = ?');
+    binds.push(userName);
+  }
+  const from = str(c.req.query('from'), 40);
+  if (from) {
+    where.push('created_at >= ?');
+    binds.push(from);
+  }
+  const to = str(c.req.query('to'), 40);
+  if (to) {
+    where.push('created_at < ?');
+    binds.push(to);
+  }
+  const q = str(c.req.query('q'), 100).toLowerCase();
+  if (q) {
+    where.push('(LOWER(detail) LIKE ? OR LOWER(user_name) LIKE ? OR LOWER(action) LIKE ?)');
+    binds.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  const before = num(c.req.query('before'), 0);
+  if (before > 0) {
+    where.push('id < ?');
+    binds.push(before);
+  }
+  const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const [rows, users] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT id, user_name AS userName, action, entity, entity_id AS entityId, detail, created_at AS createdAt FROM audit_log ${w} ORDER BY id DESC LIMIT ?`).bind(...binds, limit + 1),
+    c.env.DB.prepare('SELECT DISTINCT user_name AS name FROM audit_log WHERE user_name IS NOT NULL ORDER BY user_name LIMIT 200'),
+  ]);
+  const items = rows.results as { id: number }[];
+  const hasMore = items.length > limit;
+  return c.json({ items: hasMore ? items.slice(0, limit) : items, hasMore, users: (users.results as { name: string }[]).map((u) => u.name) });
 });
 
 // vault_items şifreli yedeklenir; geri yüklemede aynı VAULT_KEY gerekir

@@ -228,7 +228,7 @@ export default function Kits() {
                       </button>
                     </>
                   )}
-                  <button className="btn-secondary btn-sm" onClick={() => navigate('/teklifler/yeni')}>
+                  <button className="btn-secondary btn-sm" onClick={() => navigate(`/teklifler/yeni?paket=${encodeURIComponent(k.id)}`)}>
                     Teklif aç
                   </button>
                 </div>

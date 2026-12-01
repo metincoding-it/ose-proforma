@@ -106,6 +106,14 @@ const MIGRATIONS: string[][] = [
     `CREATE INDEX IF NOT EXISTS idx_vault_customer ON vault_items(customer_id)`,
     `ALTER TABLE users ADD COLUMN vault_access INTEGER NOT NULL DEFAULT 0`,
   ],
+  // v2.3 – Telefonları "0544 462 11 22" biçimine getir, bireysel kartlarda kalan firma unvanını temizle
+  [
+    `UPDATE customers SET phone = '0' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.','') WHERE length(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.','')) = 10 AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.','') LIKE '5%' AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.','') NOT GLOB '*[^0-9]*'`,
+    `UPDATE customers SET phone = substr(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.',''),1,4) || ' ' || substr(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.',''),5,3) || ' ' || substr(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.',''),8,2) || ' ' || substr(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.',''),10,2) WHERE length(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.','')) = 11 AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.','') LIKE '0%' AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.','') NOT GLOB '*[^0-9]*'`,
+    `UPDATE customers SET company = '' WHERE kind = 'person' AND COALESCE(company,'') <> ''`,
+    `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity)`,
+  ],
 ];
 
 let migrated = false;

@@ -4,6 +4,7 @@ import { fail, newId, nowIso, num, str, parseJson, requireAdmin, isAdmin, audit,
 import { requireAuth } from './auth';
 import { getProductsByIds } from './catalog';
 import { calcQuote, convert } from '../shared/calc';
+import { formatPhone } from '../shared/phone';
 import type {
   Currency,
   Customer,
@@ -175,11 +176,13 @@ export const emptySnapshot = (): CustomerSnapshot => ({
 
 function sanitizeSnapshot(s: Partial<CustomerSnapshot> | undefined): CustomerSnapshot {
   const x = s || {};
+  const kind = x.kind === 'person' ? 'person' : 'company';
   return {
-    kind: x.kind === 'person' ? 'person' : 'company',
+    kind,
     name: str(x.name, 150),
-    company: str(x.company, 250),
-    phone: str(x.phone, 40),
+    // Bireysel müşteride firma unvanı tutulmaz (form gizler; eski değer kalmasın)
+    company: kind === 'person' ? '' : str(x.company, 250),
+    phone: formatPhone(str(x.phone, 40)),
     email: str(x.email, 150),
     address: str(x.address, 500),
     city: str(x.city, 80),
